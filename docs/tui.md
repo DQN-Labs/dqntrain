@@ -32,11 +32,11 @@ transcript; stage statuses afterwards are read back from the manifest, so
 what the TUI shows is always the same resumable state a wiped notebook
 would resume from.
 
-Behind the transcript, a subtle ambient layer drifts binary characters
-downward at very low intensity, with a faint **DQN TRAIN** watermark in
-the empty space — log lines always render on top. Set
-`DQNTRAIN_TUI_NO_ANIM=1` to freeze it. Scroll the transcript with the
-mouse wheel or `pageup`/`pagedown`.
+Behind the transcript, a slow aurora‑gradient field (violet → sky horizon
+glow, echoing the DQN Labs hero) drifts behind the text, with a
+gradient‑lettered **DQN TRAIN** watermark on the glow band — log lines
+always render on top. Set `DQNTRAIN_TUI_NO_ANIM=1` to freeze it. Scroll
+the transcript with the mouse wheel or `pageup`/`pagedown`.
 
 ## Flowchart view (`/flow` or `ctrl+f`)
 

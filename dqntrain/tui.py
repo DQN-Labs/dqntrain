@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import math
 import os
 import sys
 import time
@@ -769,33 +770,34 @@ if _TEXTUAL:
             self.app._log(f"added {kind} stage {name!r} from palette")
             self.app._refresh_statusbar()
 
-    # -- ambient transcript: binary field + watermark behind the log -------
-    _WATERMARK_FONT = {
-        "D": ["██ ", "█ █", "██ "],
-        "Q": ["██ ", "█ █", " ██"],
-        "N": ["█ █", "███", "█ █"],
-        "T": ["███", " █ ", " █ "],
-        "R": ["██ ", "███", "█ █"],
-        "A": [" █ ", "█ █", "███"],
-        "I": ["███", " █ ", "███"],
-        " ": ["   ", "   ", "   "],
-    }
+    # -- ambient transcript: aurora gradient field + watermark behind the log
+    def _lerp_rgb(a, b, t: float):
+        return tuple(round(x + (y - x) * t) for x, y in zip(a, b))
 
-    def _watermark_rows(word: str = "DQN TRAIN") -> list[str]:
-        rows = ["", "", ""]
-        for ch in word:
-            glyph = _WATERMARK_FONT.get(ch, _WATERMARK_FONT[" "])
-            for r in range(3):
-                rows[r] += glyph[r] + " "
-        return [r.rstrip() for r in rows]
+    def _rgb_hex(c) -> str:
+        return "#%02x%02x%02x" % c
+
+    _AURORA_STOPS = ((8, 10, 16), (38, 26, 84), (23, 64, 110))  # base → violet → sky
+    _aurora_cache: dict[int, str] = {}
+
+    def _aurora_color(p: float) -> str:
+        key = int(min(1.0, max(0.0, p)) * 32)
+        if key not in _aurora_cache:
+            t = key / 32
+            if t < 0.5:
+                rgb = _lerp_rgb(_AURORA_STOPS[0], _AURORA_STOPS[1], t * 2)
+            else:
+                rgb = _lerp_rgb(_AURORA_STOPS[1], _AURORA_STOPS[2], (t - 0.5) * 2)
+            _aurora_cache[key] = _rgb_hex(rgb)
+        return _aurora_cache[key]
 
     class Transcript(Widget):
-        """Log lines composited over a subtle drifting binary field.
+        """Log lines composited over a slow aurora-gradient field.
 
-        The watermark ("DQN TRAIN" in block letters) sits in the empty
-        space behind the text; binary characters drift slowly downward at
-        very low intensity, like Claude Code Desktop's ambient background.
-        Log lines render on top, with the field filling only trailing space.
+        A violet-to-sky horizon glow (echoing the DQN Labs hero) drifts
+        behind the text; a gradient-lettered "DQN TRAIN" watermark sits on
+        the glow band in the empty space. Log lines always render on top,
+        with the field visible only in trailing space.
         """
 
         can_focus = True
@@ -832,32 +834,35 @@ if _TEXTUAL:
             self._follow = True
             self.refresh()
 
-        # -- binary field ----------------------------------------------------
+        # -- aurora field ------------------------------------------------------
         def _field_row(self, y: int, width: int):
-            chars: list[str] = []
-            styles: list[str] = []
-            phase = self._frame // 3  # slow downward drift
-            tiers = ("#101827", "#16223a", "#1e2c4a")
+            from rich.style import Style
+
+            height = max(1, self.size.height)
+            t = self._frame * 0.09
+            cy = height * 0.42 + 2.0 * math.sin(t * 0.45)
+            chars: list[str] = [" "] * width
+            styles: list = []
+            bgs: list[str] = []
             for x in range(width):
-                h = ((x * 2654435761) ^ ((y - phase) * 40503) ^ (self._frame * 97)) & 0xFFFFFFFF
-                h ^= h >> 13
-                if h % 100 < 9:
-                    chars.append("1" if (h >> 8) & 1 else "0")
-                    styles.append(tiers[(h >> 16) % 3])
-                else:
-                    chars.append(" ")
-                    styles.append("")
-            # watermark splice (centered, vertically centered in the widget)
-            rows = _watermark_rows()
-            wm_width = len(rows[0])
-            top = max(0, (self.size.height - 3) // 2)
-            dy = y - top
-            if 0 <= dy < 3:
-                start = max(0, (width - wm_width) // 2)
-                for j, ch in enumerate(rows[dy]):
-                    if ch != " " and start + j < width:
-                        chars[start + j] = ch
-                        styles[start + j] = "#33497a"
+                wave = 0.5 + 0.5 * math.sin(x * 0.055 + t * 1.3 + 1.8 * math.sin(y * 0.22 - t * 0.6))
+                horizon = math.exp(-((y - cy) ** 2) / 18.0)
+                p = min(1.0, 0.08 + 0.62 * horizon * (0.35 + 0.65 * wave) + 0.10 * wave * horizon)
+                bg = _aurora_color(p)
+                bgs.append(bg)
+                styles.append(Style.parse(f"on {bg}"))
+            # watermark: single-line spaced caps with a violet→sky gradient,
+            # sitting on the horizon glow band.
+            word = "D Q N   T R A I N"
+            if y == int(height * 0.42):
+                start = max(0, (width - len(word)) // 2)
+                for j, ch in enumerate(word):
+                    if ch == " " or start + j >= width:
+                        continue
+                    frac = j / max(1, len(word) - 1)
+                    fg = _rgb_hex(_lerp_rgb((196, 181, 253), (125, 211, 252), frac))
+                    chars[start + j] = ch
+                    styles[start + j] = Style.parse(f"{fg} on {bgs[start + j]}")
             return chars, styles
 
         # -- rendering ---------------------------------------------------------
@@ -880,40 +885,38 @@ if _TEXTUAL:
             segments: list[Segment] = []
             used = 0
             if idx < len(self.lines):
-                from rich.text import Text
-
-                def _norm(seg) -> Segment:
-                    style = seg.style
-                    if style is None:
-                        style = Style()
-                    elif isinstance(style, str):
-                        style = Style.parse(style)
-                    return Segment(seg.text, style)
-
-                log_text: Text = self.lines[idx]
-                plain_len = len(log_text.plain)
-                opts = Transcript._CONSOLE.options.update(width=width, height=1, overflow="ignore", no_wrap=True)
-                room = width
-                for seg in Transcript._CONSOLE.render(log_text, options=opts):
-                    if room <= 0:
-                        break
-                    piece = _norm(seg)
-                    if len(piece.text) > room:
-                        piece = Segment(piece.text[:room], piece.style)
-                    segments.append(piece)
-                    room -= len(piece.text)
+                log_text = self.lines[idx]
+                plain = log_text.plain[:width]
+                # Segment the plain text by the Text's own spans (no console
+                # padding): boundaries are every span start/end.
+                bounds = {0, len(plain)}
+                for span in log_text._spans:
+                    bounds.add(max(0, min(len(plain), span.start)))
+                    bounds.add(max(0, min(len(plain), span.end)))
+                ordered_bounds = sorted(bounds)
+                for start, end in zip(ordered_bounds, ordered_bounds[1:]):
+                    if end <= start:
+                        continue
+                    style = Style()
+                    for span in log_text._spans:
+                        if span.start <= start < span.end:
+                            style = Style.parse(span.style) if isinstance(span.style, str) else span.style
+                    # composite over the aurora field at this x so text sits on the glow
+                    if start < len(styles):
+                        style = style + styles[start]
+                    segments.append(Segment(plain[start:end], style))
                 used = sum(len(s.text) for s in segments)
             # trailing field fill after the log text
             run_start = used
-            run_style = styles[used] if used < width else ""
+            run_style = styles[used] if used < width else Style()
             for x in range(used, width):
                 if styles[x] != run_style:
                     if x > run_start:
-                        segments.append(Segment("".join(chars[run_start:x]), Style.parse(run_style) if run_style else Style()))
+                        segments.append(Segment("".join(chars[run_start:x]), run_style))
                     run_start = x
                     run_style = styles[x]
             if run_start < width:
-                segments.append(Segment("".join(chars[run_start:width]), Style.parse(run_style) if run_style else Style()))
+                segments.append(Segment("".join(chars[run_start:width]), run_style))
             return Strip(segments, width)
 
         # -- scrolling ---------------------------------------------------------
