@@ -63,6 +63,16 @@ def test_parse_command_variants():
     assert bad_kind["type"] == "error"
 
 
+def test_spec_from_dict_roundtrip_and_headless_dry(capsys):
+    from dqntrain.tui import run_headless_dry, spec_from_dict
+
+    spec = spec_from_dict(example_spec().to_dict())
+    assert [s.kind for s in spec.stages] == ["SFT", "GRPO", "Merge"]
+    statuses = run_headless_dry(spec)
+    assert statuses == {s.name: "done" for s in spec.stages}
+    assert "[dry-run]" in capsys.readouterr().out
+
+
 def test_tui_prompt_commands():
     pytest.importorskip("textual")
     from dqntrain.tui import DQNTrainApp
@@ -81,6 +91,21 @@ def test_tui_prompt_commands():
             await pilot.pause(2.0)
             assert app.statuses["extra"] == "done"
             assert app.statuses["sft-code"] == "done"
+
+    import asyncio
+
+    asyncio.run(_run())
+
+
+def test_tui_mounts_without_mouse():
+    pytest.importorskip("textual")
+    from dqntrain.tui import DQNTrainApp
+
+    async def _run():
+        app = DQNTrainApp(mouse=False)
+        assert app._mouse_wanted is False
+        async with app.run_test(size=(120, 40)):
+            pass  # mounts keyboard-only (SSH/Colab-safe)
 
     import asyncio
 
