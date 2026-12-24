@@ -25,6 +25,7 @@ try:  # Optional dependency; the pure builders below must work without it.
     from textual.containers import Horizontal, Vertical
     from textual.screen import Screen
     from textual.widgets import Button, DataTable, Footer, Input, Label, RichLog, Select, Static
+    from textual.widget import Widget
 
     _TEXTUAL = True
 except ImportError:  # pragma: no cover - exercised only without the extra
@@ -179,6 +180,11 @@ def run_headless_dry(spec: RunSpec, delay: float = 0.0) -> dict[str, str]:
     return statuses
 
 
+def order_by_positions(stages, positions, row_h: int = 7):
+    """Reorder stage specs by node (row, x) — the drag-to-reorder rule."""
+    return sorted(stages, key=lambda s: (positions[s.name][1] // row_h, positions[s.name][0]))
+
+
 def simulate(spec: RunSpec, log, set_status, delay: float = 0.45):
     """Dry run: walk the stages, emit log lines, report statuses. Loads nothing."""
     log(f"[dry-run] {spec.name}: base={spec.base or '(none)'} store={spec.repo or 'local ./dqntrain-runs'}")
@@ -251,6 +257,7 @@ HELP_TEXT = """commands:
   /dry                  dry run: simulate stages, load nothing (ctrl+d)
   /add <kind> <name> <dataset> [k=v ...]   add a stage (epochs/lr/batch/grad_accum/save_every)
   /remove [name]        remove last stage, or the named one
+  /flow                 flowchart canvas: click/drag stages, palette to add (ctrl+f)
   /stages               show the stage list overlay (ctrl+t)
   /config               edit run name / base / store (ctrl+g)
   /status               refresh stage statuses from the store manifest
@@ -273,7 +280,7 @@ def parse_command(text: str) -> dict:
         return {"type": "word", "word": raw.split()[0].lower()}
     parts = raw[1:].split()
     cmd, args = parts[0].lower(), parts[1:]
-    if cmd in ("run", "dry", "status", "stages", "config", "example", "clear", "help"):
+    if cmd in ("run", "dry", "status", "stages", "config", "example", "clear", "help", "flow"):
         return {"type": cmd}
     if cmd in ("quit", "exit", "q"):
         return {"type": "quit"}
@@ -393,6 +400,375 @@ if _TEXTUAL:
             else:
                 self.action_cancel()
 
+    # -- flowchart canvas ---------------------------------------------------
+
+    NODE_W = 24
+    NODE_H = 5
+    GAP_X = 4
+    ROW_H = 7
+
+    class FlowCanvas(Widget):
+        """Draws the pipeline as chained boxes; mouse drag reorders, click edits."""
+
+        can_focus = True
+
+        def __init__(self, spec: RunSpec, statuses: dict, on_edit, on_reorder):
+            super().__init__()
+            self.spec = spec
+            self.statuses = statuses
+            self.on_edit = on_edit
+            self.on_reorder = on_reorder
+            self.positions: dict[str, tuple[int, int]] = {}
+            self.selected = 0
+            self._drag_name: str | None = None
+            self._grab = (0, 0)
+            self._moved = False
+            self._was_selected = False
+
+        # layout -----------------------------------------------------------
+        def _per_row(self) -> int:
+            return max(1, (self.size.width + GAP_X) // (NODE_W + GAP_X))
+
+        def relayout(self) -> None:
+            per_row = self._per_row()
+            for i, stage in enumerate(self.spec.stages):
+                row, col = divmod(i, per_row)
+                self.positions[stage.name] = (col * (NODE_W + GAP_X), row * ROW_H)
+            rows = (len(self.spec.stages) + per_row - 1) // per_row if self.spec.stages else 1
+            self.styles.height = rows * ROW_H + 1
+            self.refresh()
+
+        def on_resize(self) -> None:
+            self.relayout()
+
+        def on_mount(self) -> None:
+            self.relayout()
+
+        # drawing ----------------------------------------------------------
+        def _box_lines(self, stage: StageSpec, selected: bool):
+            border = "bold #a78bfa" if selected else "#3d4a6b"
+            body = "#e8f1ff" if selected else "#9db8dd"
+            width = NODE_W
+            glyph = {"done": "✓", "running": "●"}.get(self.statuses.get(stage.name, "new"), "○")
+            title = f" {stage.kind} "
+            top = "┌" + title + "─" * max(0, width - len(title) - 2) + "┐"
+            def line(content: str):
+                inner = (" " + content)[: width - 2].ljust(width - 2)
+                return f"│{inner}│"
+            lines = [
+                top,
+                line(f"{glyph} {stage.name}"),
+                line(stage.data or stage.tasks or stage.push_to or "-"),
+                line(f"ep {stage.epochs} · lr {stage.lr:g}"),
+                "└" + "─" * (width - 2) + "┘",
+            ]
+            styled = []
+            for idx, text in enumerate(lines):
+                style = border if idx in (0, NODE_H - 1) else body
+                styled.append((text, style))
+            return styled
+
+        def render_line(self, y: int):
+            from rich.text import Text
+
+            width = self.size.width or 80
+            canvas = [" "] * width
+            styles: list[tuple[int, int, str]] = []
+
+            def put(x: int, text: str, style: str) -> None:
+                for j, ch in enumerate(text):
+                    if 0 <= x + j < width:
+                        canvas[x + j] = ch
+                styles.append((x, x + len(text), style))
+
+            ordered = sorted(self.spec.stages, key=lambda s: self.positions.get(s.name, (0, 0)))
+            per_row = self._per_row()
+            # horizontal arrows between neighbours in the same row (mid-height only)
+            for a, b in zip(ordered, ordered[1:]):
+                ax, ay = self.positions[a.name]
+                bx, by = self.positions[b.name]
+                if ay == by and bx > ax + NODE_W and y == ay + NODE_H // 2:
+                    gap = bx - (ax + NODE_W)
+                    put(ax + NODE_W, "─" * max(0, gap - 1) + ("▶" if gap >= 2 else "─"), "#5f708f")
+            # vertical connector after the last node of each row
+            for i, stage in enumerate(ordered):
+                if (i + 1) % per_row == 0 and i + 1 < len(ordered):
+                    x, yy = self.positions[stage.name]
+                    mid = x + NODE_W // 2
+                    for cy in range(yy + NODE_H, yy + ROW_H):
+                        if y == cy:
+                            put(mid, "↓" if cy == yy + ROW_H - 1 else "│", "#5f708f")
+            for idx, stage in enumerate(ordered):
+                x, yy = self.positions[stage.name]
+                if yy <= y < yy + NODE_H:
+                    text, style = self._box_lines(stage, idx == self.selected)[y - yy]
+                    put(x, text, style)
+            from rich.segment import Segment
+            from rich.style import Style
+            from textual.strip import Strip
+
+            segments: list[Segment] = []
+            pos = 0
+            for start, end, style in sorted(styles):
+                if start > pos:
+                    segments.append(Segment("".join(canvas[pos:start]), Style()))
+                end = min(end, width)
+                if end > start:
+                    segments.append(Segment("".join(canvas[start:end]), Style.parse(style)))
+                pos = max(pos, end)
+            if pos < width:
+                segments.append(Segment("".join(canvas[pos:]), Style()))
+            return Strip(segments, width)
+
+        # mouse: select / drag-reorder / click-again-to-edit ----------------
+        def _local(self, event) -> tuple[int, int]:
+            return event.x - self.region.x, event.y - self.region.y
+
+        def _node_at(self, x: int, y: int) -> int | None:
+            for i, stage in enumerate(self.spec.stages):
+                nx, ny = self.positions.get(stage.name, (0, 0))
+                if nx <= x < nx + NODE_W and ny <= y < ny + NODE_H:
+                    return i
+            return None
+
+        def on_mouse_down(self, event) -> None:
+            lx, ly = self._local(event)
+            idx = self._node_at(lx, ly)
+            if idx is None:
+                return
+            self.focus()
+            self._was_selected = idx == self.selected
+            self.selected = idx
+            stage = self.spec.stages[idx]
+            nx, ny = self.positions[stage.name]
+            self._drag_name = stage.name
+            self._grab = (lx - nx, ly - ny)
+            self._moved = False
+            self.capture_mouse()
+            self.refresh()
+
+        def on_mouse_move(self, event) -> None:
+            if self._drag_name is None:
+                return
+            lx, ly = self._local(event)
+            nx = max(0, lx - self._grab[0])
+            ny = max(0, ly - self._grab[1])
+            ox, oy = self.positions[self._drag_name]
+            if abs(nx - ox) + abs(ny - oy) > 1:
+                self._moved = True
+            self.positions[self._drag_name] = (nx, ny)
+            self.refresh()
+
+        def on_mouse_up(self, event) -> None:
+            if self._drag_name is None:
+                return
+            name, moved, was_selected = self._drag_name, self._moved, self._was_selected
+            self._drag_name = None
+            self.release_mouse()
+            if moved:
+                self.spec.stages[:] = order_by_positions(self.spec.stages, self.positions)
+                self.selected = next(i for i, s in enumerate(self.spec.stages) if s.name == name)
+                self.on_reorder(name)
+                self.relayout()
+            elif was_selected:
+                self.on_edit(self.spec.stages[self.selected])
+            self.refresh()
+
+    class StageEditScreen(Screen):
+        """Edit one stage's fields (opened by clicking a selected flowchart node)."""
+
+        CSS = """
+        StageEditScreen { align: center middle; }
+        #edit-box { width: 64; height: auto; border: round #2b3a6e; background: #0d1120; padding: 1 2; }
+        #edit-title { color: #7cc4ff; text-style: bold; margin-bottom: 1; }
+        #edit-box Input, #edit-box Select { margin-bottom: 1; background: #11162a; color: #e8f1ff; }
+        """
+        BINDINGS = [("ctrl+s", "save", "Save"), ("escape", "cancel", "Cancel")]
+
+        def __init__(self, stage: StageSpec):
+            super().__init__()
+            self.stage = stage
+
+        def compose(self) -> ComposeResult:
+            s = self.stage
+            with Vertical(id="edit-box"):
+                yield Static(f"EDIT STAGE — {s.name}", id="edit-title")
+                yield Label("kind")
+                yield Select([(k, k) for k in STAGE_KINDS], value=s.kind, id="ed-kind")
+                yield Label("name")
+                yield Input(value=s.name, id="ed-name")
+                yield Label("dataset / tasks / push-to")
+                yield Input(value=s.data or s.tasks or s.push_to, id="ed-data")
+                yield Label("epochs · lr · batch · grad_accum · save_every")
+                yield Input(value=str(s.epochs), id="ed-epochs")
+                yield Input(value=str(s.lr), id="ed-lr")
+                yield Input(value=str(s.batch), id="ed-batch")
+                yield Input(value=str(s.grad_accum), id="ed-grad")
+                yield Input(value=str(s.save_every), id="ed-save")
+                with Horizontal():
+                    yield Button("Save", id="ed-save-btn", variant="primary")
+                    yield Button("Delete stage", id="ed-delete")
+                    yield Button("Cancel", id="ed-cancel")
+
+        def action_save(self) -> None:
+            q = lambda sel: self.query_one(sel, Input).value.strip()  # noqa: E731
+            old_name = self.stage.name
+            self.stage.kind = str(self.query_one("#ed-kind", Select).value)
+            self.stage.name = q("#ed-name") or old_name
+            data = q("#ed-data")
+            if self.stage.kind == "Eval":
+                self.stage.tasks = data
+            elif self.stage.kind == "Merge":
+                self.stage.push_to = data
+            else:
+                self.stage.data = data
+            try:
+                self.stage.epochs = float(q("#ed-epochs") or 1)
+                self.stage.lr = float(q("#ed-lr") or 2e-4)
+                self.stage.batch = int(float(q("#ed-batch") or 1))
+                self.stage.grad_accum = int(float(q("#ed-grad") or 1))
+                self.stage.save_every = int(float(q("#ed-save") or 50))
+            except ValueError:
+                self.app._log("edit: numeric fields must be numbers")
+                return
+            if old_name != self.stage.name and old_name in self.app.statuses:
+                self.app.statuses[self.stage.name] = self.app.statuses.pop(old_name)
+            self.app.pop_screen()
+            self.app._log(f"stage updated: {self.stage.name!r} ({self.stage.kind})")
+            self.app._refresh_statusbar()
+            self.app._flow_relayout()
+
+        def action_cancel(self) -> None:
+            self.app.pop_screen()
+
+        def on_button_pressed(self, event: Button.Pressed) -> None:
+            if event.button.id == "ed-save-btn":
+                self.action_save()
+            elif event.button.id == "ed-delete":
+                self.app._remove_stage(self.stage.name)
+                self.app.pop_screen()
+                self.app._flow_relayout()
+            else:
+                self.action_cancel()
+
+    class FlowScreen(Screen):
+        """Full-screen flowchart: chained stage boxes, palette, hints."""
+
+        CSS = """
+        Screen { background: #080a10; }
+        #flow-title { color: #7cc4ff; text-style: bold; padding: 0 1; }
+        #flow-canvas { height: auto; margin: 1 1 0 1; }
+        #palette { height: 3; padding: 0 1; }
+        #pal-label { width: auto; padding-right: 1; }
+        #palette Button { margin-right: 1; background: #1a2340; color: #e8f1ff; }
+        #flow-hints { color: #5f708f; padding: 0 1 1 1; }
+        """
+        BINDINGS = [
+            ("left", "select_prev", "Prev"),
+            ("right", "select_next", "Next"),
+            ("shift+left", "move_left", "Move left"),
+            ("shift+right", "move_right", "Move right"),
+            ("enter", "edit_selected", "Edit"),
+            ("delete", "remove_selected", "Remove"),
+            ("backspace", "remove_selected", "Remove"),
+            ("escape", "close", "Back"),
+        ]
+
+        def __init__(self, spec: RunSpec, statuses: dict):
+            super().__init__()
+            self.spec = spec
+            self.statuses = statuses
+
+        def compose(self) -> ComposeResult:
+            yield Static("FLOWCHART — drag boxes to reorder · click a selected box to edit", id="flow-title")
+            yield FlowCanvas(self.spec, self.statuses, self._edit_stage, self._on_reorder)
+            with Horizontal(id="palette"):
+                yield Static("add:", id="pal-label")
+                for kind in STAGE_KINDS:
+                    yield Button(f"+ {kind}", id=f"pal-{kind.lower()}")
+            yield Static(
+                "←/→ select · shift+←/→ reorder · enter edit · delete remove · esc back (mouse optional)",
+                id="flow-hints",
+            )
+
+        def on_mount(self) -> None:
+            self.query_one(FlowCanvas).focus()
+
+        # helpers shared with the app --------------------------------------
+        def _canvas(self) -> FlowCanvas:
+            return self.query_one(FlowCanvas)
+
+        def _edit_stage(self, stage: StageSpec) -> None:
+            self.app.push_screen(StageEditScreen(stage))
+
+        def _on_reorder(self, name: str) -> None:
+            order = " → ".join(s.name for s in self.spec.stages)
+            self.app._log(f"reordered ({name} dropped): {order}")
+
+        # actions ------------------------------------------------------------
+        def action_close(self) -> None:
+            self.app.pop_screen()
+
+        def action_select_prev(self) -> None:
+            canvas = self._canvas()
+            canvas.selected = max(0, canvas.selected - 1)
+            canvas.refresh()
+
+        def action_select_next(self) -> None:
+            canvas = self._canvas()
+            canvas.selected = min(len(self.spec.stages) - 1, canvas.selected + 1) if self.spec.stages else 0
+            canvas.refresh()
+
+        def _swap(self, delta: int) -> None:
+            canvas = self._canvas()
+            i = canvas.selected
+            j = i + delta
+            if 0 <= j < len(self.spec.stages):
+                self.spec.stages[i], self.spec.stages[j] = self.spec.stages[j], self.spec.stages[i]
+                canvas.selected = j
+                canvas.relayout()
+
+        def action_move_left(self) -> None:
+            self._swap(-1)
+
+        def action_move_right(self) -> None:
+            self._swap(1)
+
+        def action_edit_selected(self) -> None:
+            if self.spec.stages:
+                self._edit_stage(self.spec.stages[self._canvas().selected])
+
+        def action_remove_selected(self) -> None:
+            canvas = self._canvas()
+            if self.spec.stages:
+                gone = self.app._remove_stage(self.spec.stages[canvas.selected].name)
+                canvas.selected = max(0, min(canvas.selected, len(self.spec.stages) - 1))
+                canvas.relayout()
+                if gone:
+                    self.app._log(f"removed stage {gone!r}")
+
+        def on_button_pressed(self, event: Button.Pressed) -> None:
+            bid = event.button.id or ""
+            if not bid.startswith("pal-"):
+                return
+            kind = bid[4:].upper()
+            base_name = kind.lower()
+            name = base_name
+            n = 2
+            while any(s.name == name for s in self.spec.stages):
+                name = f"{base_name}-{n}"
+                n += 1
+            stage = StageSpec(kind=kind, name=name, data="org/dataset" if kind not in ("Merge", "Eval") else "")
+            if kind == "Eval":
+                stage.tasks = "gsm8k"
+            self.spec.stages.append(stage)
+            self.statuses[name] = "new"
+            canvas = self._canvas()
+            canvas.selected = len(self.spec.stages) - 1
+            canvas.relayout()
+            self.app._log(f"added {kind} stage {name!r} from palette")
+            self.app._refresh_statusbar()
+
     class DQNTrainApp(App):
         """Transcript-first console: status bar, streaming log, prompt line."""
 
@@ -404,6 +780,7 @@ if _TEXTUAL:
             ("ctrl+s", "save_script", "Save script"),
             ("ctrl+t", "show_stages", "Stages"),
             ("ctrl+g", "show_config", "Config"),
+            ("ctrl+f", "show_flow", "Flow"),
             ("ctrl+q", "quit", "Quit"),
         ]
         CSS = """
@@ -513,6 +890,8 @@ if _TEXTUAL:
             elif kind == "remove":
                 removed = self._remove_stage(action.get("name"))
                 self._log(f"removed stage {removed!r}" if removed else "nothing to remove")
+            elif kind == "flow":
+                self.action_show_flow()
             elif kind == "stages":
                 self.action_show_stages()
             elif kind == "config":
@@ -540,6 +919,15 @@ if _TEXTUAL:
             return gone.name
 
         # -- overlays -------------------------------------------------------
+        def _flow_relayout(self) -> None:
+            for screen in self.screen_stack:
+                if isinstance(screen, FlowScreen):
+                    screen.query_one(FlowCanvas).relayout()
+                    break
+
+        def action_show_flow(self) -> None:
+            self.push_screen(FlowScreen(self.spec, self.statuses))
+
         def action_show_stages(self) -> None:
             self.push_screen(StagesScreen(self.spec, dict(self.statuses)))
 

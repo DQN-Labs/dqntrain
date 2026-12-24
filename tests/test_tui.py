@@ -97,6 +97,46 @@ def test_tui_prompt_commands():
     asyncio.run(_run())
 
 
+def test_parse_flow_and_order_by_positions():
+    from dqntrain.tui import order_by_positions
+
+    assert parse_command("/flow")["type"] == "flow"
+    spec = example_spec()
+    positions = {s.name: (0, 0) for s in spec.stages}
+    positions["merged"] = (-10, 0)  # dragged furthest left
+    positions["sft-code"] = (100, 0)
+    ordered = order_by_positions(spec.stages, positions)
+    assert [s.name for s in ordered][0] == "merged"
+
+
+def test_flow_screen_keyboard_and_palette():
+    pytest.importorskip("textual")
+    from dqntrain.tui import DQNTrainApp
+
+    async def _run():
+        app = DQNTrainApp(dry_delay=0)
+        async with app.run_test(size=(160, 50)) as pilot:
+            await pilot.press(*"/flow")
+            await pilot.press("enter")
+            await pilot.pause(0.5)
+            from dqntrain.tui import FlowScreen
+
+            assert isinstance(app.screen, FlowScreen)
+            before = len(app.spec.stages)
+            await pilot.click("#pal-dpo")
+            assert len(app.spec.stages) == before + 1
+            await pilot.press("left")  # select 'merged'
+            await pilot.press("shift+left")  # swap it before 'grpo-code'
+            assert [s.name for s in app.spec.stages] == ["sft-code", "merged", "grpo-code", "dpo"]
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            assert not isinstance(app.screen, FlowScreen)
+
+    import asyncio
+
+    asyncio.run(_run())
+
+
 def test_tui_mounts_without_mouse():
     pytest.importorskip("textual")
     from dqntrain.tui import DQNTrainApp

@@ -32,6 +32,22 @@ transcript; stage statuses afterwards are read back from the manifest, so
 what the TUI shows is always the same resumable state a wiped notebook
 would resume from.
 
+## Flowchart view (`/flow` or `ctrl+f`)
+
+The pipeline drawn as chained boxes — drop order *is* execution order (it
+is a linear `Sequential` pipeline):
+
+- **Click a box** to select it; **click it again** (or press `enter`) to
+  edit its kind/name/dataset/hyperparameters (`ctrl+s` saves, `esc` cancels).
+- **Drag a box** left/right to reorder stages; dropping re‑sorts the
+  pipeline by box position.
+- **Palette chips** (`+ SFT`, `+ DPO`, …) append a new stage.
+- **Keyboard equivalents** (no mouse needed): `←/→` select,
+  `shift+←/→` reorder, `enter` edit, `delete` remove, `esc` back.
+
+Mouse dragging needs terminal mouse reporting; with `--no-mouse` (or in
+Colab-like environments) the keyboard path covers everything.
+
 ## SSH, Colab, and mouse-free use
 
 Everything is keyboard-operable: prompt commands, `ctrl+r/d/s/t/g`, `tab`
