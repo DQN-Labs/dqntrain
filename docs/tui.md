@@ -32,6 +32,12 @@ transcript; stage statuses afterwards are read back from the manifest, so
 what the TUI shows is always the same resumable state a wiped notebook
 would resume from.
 
+Behind the transcript, a subtle ambient layer drifts binary characters
+downward at very low intensity, with a faint **DQN TRAIN** watermark in
+the empty space — log lines always render on top. Set
+`DQNTRAIN_TUI_NO_ANIM=1` to freeze it. Scroll the transcript with the
+mouse wheel or `pageup`/`pagedown`.
+
 ## Flowchart view (`/flow` or `ctrl+f`)
 
 The pipeline drawn as chained boxes — drop order *is* execution order (it

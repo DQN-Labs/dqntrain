@@ -769,6 +769,167 @@ if _TEXTUAL:
             self.app._log(f"added {kind} stage {name!r} from palette")
             self.app._refresh_statusbar()
 
+    # -- ambient transcript: binary field + watermark behind the log -------
+    _WATERMARK_FONT = {
+        "D": ["██ ", "█ █", "██ "],
+        "Q": ["██ ", "█ █", " ██"],
+        "N": ["█ █", "███", "█ █"],
+        "T": ["███", " █ ", " █ "],
+        "R": ["██ ", "███", "█ █"],
+        "A": [" █ ", "█ █", "███"],
+        "I": ["███", " █ ", "███"],
+        " ": ["   ", "   ", "   "],
+    }
+
+    def _watermark_rows(word: str = "DQN TRAIN") -> list[str]:
+        rows = ["", "", ""]
+        for ch in word:
+            glyph = _WATERMARK_FONT.get(ch, _WATERMARK_FONT[" "])
+            for r in range(3):
+                rows[r] += glyph[r] + " "
+        return [r.rstrip() for r in rows]
+
+    class Transcript(Widget):
+        """Log lines composited over a subtle drifting binary field.
+
+        The watermark ("DQN TRAIN" in block letters) sits in the empty
+        space behind the text; binary characters drift slowly downward at
+        very low intensity, like Claude Code Desktop's ambient background.
+        Log lines render on top, with the field filling only trailing space.
+        """
+
+        can_focus = True
+        _CONSOLE = None  # rich Console, created lazily at first render
+
+        def __init__(self, animate: bool = True, **kwargs):
+            super().__init__(**kwargs)
+            self.lines: list = []  # rich Text objects (markup already parsed)
+            self._offset = 0
+            self._follow = True
+            self._frame = 0
+            self._animate = animate and os.environ.get("DQNTRAIN_TUI_NO_ANIM") != "1"
+
+        def on_mount(self) -> None:
+            if self._animate:
+                self.set_interval(0.18, self._advance)
+
+        def _advance(self) -> None:
+            self._frame += 1
+            self.refresh()
+
+        # -- log API (mirrors the RichLog calls the app makes) -------------
+        def write(self, markup: str) -> None:
+            from rich.text import Text
+
+            self.lines.append(Text.from_markup(markup))
+            if self._follow:
+                self._offset = max(0, len(self.lines) - self.size.height)
+            self.refresh()
+
+        def clear(self) -> None:
+            self.lines.clear()
+            self._offset = 0
+            self._follow = True
+            self.refresh()
+
+        # -- binary field ----------------------------------------------------
+        def _field_row(self, y: int, width: int):
+            chars: list[str] = []
+            styles: list[str] = []
+            phase = self._frame // 3  # slow downward drift
+            tiers = ("#101827", "#16223a", "#1e2c4a")
+            for x in range(width):
+                h = ((x * 2654435761) ^ ((y - phase) * 40503) ^ (self._frame * 97)) & 0xFFFFFFFF
+                h ^= h >> 13
+                if h % 100 < 9:
+                    chars.append("1" if (h >> 8) & 1 else "0")
+                    styles.append(tiers[(h >> 16) % 3])
+                else:
+                    chars.append(" ")
+                    styles.append("")
+            # watermark splice (centered, vertically centered in the widget)
+            rows = _watermark_rows()
+            wm_width = len(rows[0])
+            top = max(0, (self.size.height - 3) // 2)
+            dy = y - top
+            if 0 <= dy < 3:
+                start = max(0, (width - wm_width) // 2)
+                for j, ch in enumerate(rows[dy]):
+                    if ch != " " and start + j < width:
+                        chars[start + j] = ch
+                        styles[start + j] = "#33497a"
+            return chars, styles
+
+        # -- rendering ---------------------------------------------------------
+        def render_line(self, y: int):
+            from rich.console import Console
+            from rich.segment import Segment
+            from rich.style import Style
+            from textual.strip import Strip
+
+            width = self.size.width
+            if width <= 0:
+                return Strip([], 0)
+            if Transcript._CONSOLE is None:
+                Transcript._CONSOLE = Console(legacy_windows=False)
+            height = max(1, self.size.height)
+            if self._follow:
+                self._offset = max(0, len(self.lines) - height)
+            chars, styles = self._field_row(y, width)
+            idx = self._offset + y
+            segments: list[Segment] = []
+            used = 0
+            if idx < len(self.lines):
+                from rich.text import Text
+
+                def _norm(seg) -> Segment:
+                    style = seg.style
+                    if style is None:
+                        style = Style()
+                    elif isinstance(style, str):
+                        style = Style.parse(style)
+                    return Segment(seg.text, style)
+
+                log_text: Text = self.lines[idx]
+                plain_len = len(log_text.plain)
+                opts = Transcript._CONSOLE.options.update(width=width, height=1, overflow="ignore", no_wrap=True)
+                room = width
+                for seg in Transcript._CONSOLE.render(log_text, options=opts):
+                    if room <= 0:
+                        break
+                    piece = _norm(seg)
+                    if len(piece.text) > room:
+                        piece = Segment(piece.text[:room], piece.style)
+                    segments.append(piece)
+                    room -= len(piece.text)
+                used = sum(len(s.text) for s in segments)
+            # trailing field fill after the log text
+            run_start = used
+            run_style = styles[used] if used < width else ""
+            for x in range(used, width):
+                if styles[x] != run_style:
+                    if x > run_start:
+                        segments.append(Segment("".join(chars[run_start:x]), Style.parse(run_style) if run_style else Style()))
+                    run_start = x
+                    run_style = styles[x]
+            if run_start < width:
+                segments.append(Segment("".join(chars[run_start:width]), Style.parse(run_style) if run_style else Style()))
+            return Strip(segments, width)
+
+        # -- scrolling ---------------------------------------------------------
+        def scroll_by(self, delta: int) -> None:
+            height = max(1, self.size.height)
+            max_offset = max(0, len(self.lines) - height)
+            self._offset = min(max_offset, max(0, self._offset + delta))
+            self._follow = self._offset >= max_offset
+            self.refresh()
+
+        def on_mouse_scroll_up(self) -> None:
+            self.scroll_by(-3)
+
+        def on_mouse_scroll_down(self) -> None:
+            self.scroll_by(3)
+
     class DQNTrainApp(App):
         """Transcript-first console: status bar, streaming log, prompt line."""
 
@@ -781,6 +942,8 @@ if _TEXTUAL:
             ("ctrl+t", "show_stages", "Stages"),
             ("ctrl+g", "show_config", "Config"),
             ("ctrl+f", "show_flow", "Flow"),
+            ("pageup", "scroll_up", "Scroll up"),
+            ("pagedown", "scroll_down", "Scroll down"),
             ("ctrl+q", "quit", "Quit"),
         ]
         CSS = """
@@ -808,7 +971,7 @@ if _TEXTUAL:
 
         def compose(self) -> ComposeResult:
             yield Static("", id="statusbar")
-            yield RichLog(id="transcript", max_lines=1000, highlight=False, markup=True)
+            yield Transcript(id="transcript")
             with Horizontal(id="prompt-row"):
                 yield Static("›", id="prompt-prefix")
                 yield Input(placeholder="type /help — or press ctrl+r to run", id="prompt")
@@ -832,7 +995,7 @@ if _TEXTUAL:
                 text = f"[dim]{text}[/dim]"
             elif "done" in line and "running" not in line:
                 text = f"[#7ee2a8]{text}[/#7ee2a8]"
-            self.query_one("#transcript", RichLog).write(text)
+            self.query_one("#transcript", Transcript).write(text)
 
         def _refresh_statusbar(self) -> None:
             done = sum(1 for s in self.statuses.values() if s == "done")
@@ -872,7 +1035,7 @@ if _TEXTUAL:
             elif kind == "quit":
                 self.exit()
             elif kind == "clear":
-                self.query_one("#transcript", RichLog).clear()
+                self.query_one("#transcript", Transcript).clear()
             elif kind == "example":
                 self.spec = example_spec()
                 self.statuses = {s.name: "new" for s in self.spec.stages}
@@ -927,6 +1090,12 @@ if _TEXTUAL:
 
         def action_show_flow(self) -> None:
             self.push_screen(FlowScreen(self.spec, self.statuses))
+
+        def action_scroll_up(self) -> None:
+            self.query_one("#transcript", Transcript).scroll_by(-10)
+
+        def action_scroll_down(self) -> None:
+            self.query_one("#transcript", Transcript).scroll_by(10)
 
         def action_show_stages(self) -> None:
             self.push_screen(StagesScreen(self.spec, dict(self.statuses)))
