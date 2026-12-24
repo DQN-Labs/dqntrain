@@ -4,7 +4,7 @@ from .env import env_report
 from .pipeline import Sequential
 from .stages import Custom, DPO, Eval, GRPO, Merge, SFT
 
-__version__ = "1.0.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "Sequential",
