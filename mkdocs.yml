@@ -31,3 +31,4 @@ nav:
   - Stores and testing: stores.md
   - Environment: environment.md
   - API reference: api.md
+  - TUI console: tui.md
