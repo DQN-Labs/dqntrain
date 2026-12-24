@@ -11,8 +11,10 @@ screens (``/stages``, ``/config``) instead of a persistent form.
 """
 from __future__ import annotations
 
+import argparse
 import io
 import os
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -153,6 +155,28 @@ def build_pipeline(spec: RunSpec, cache_dir=None):
         store=store,
         **kwargs,
     )
+
+
+def spec_from_dict(data: dict) -> RunSpec:
+    """Build a RunSpec from the JSON shape written by ``RunSpec.to_dict()``."""
+    stages = []
+    for raw in data.get("stages", []):
+        allowed = {f for f in StageSpec.__dataclass_fields__}
+        stages.append(StageSpec(**{k: v for k, v in raw.items() if k in allowed}))
+    return RunSpec(
+        name=data.get("name", "run"),
+        base=data.get("base", ""),
+        repo=data.get("repo", ""),
+        four_bit=bool(data.get("four_bit", False)),
+        stages=stages,
+    )
+
+
+def run_headless_dry(spec: RunSpec, delay: float = 0.0) -> dict[str, str]:
+    """Dry run without a terminal UI (Colab kernels, plain SSH). Returns statuses."""
+    statuses: dict[str, str] = {}
+    simulate(spec, print, lambda n, s: statuses.__setitem__(n, s), delay=delay)
+    return statuses
 
 
 def simulate(spec: RunSpec, log, set_status, delay: float = 0.45):
@@ -333,6 +357,7 @@ if _TEXTUAL:
         #config-title { color: #7cc4ff; text-style: bold; margin-bottom: 1; }
         #config-box Input { margin-bottom: 1; background: #11162a; color: #e8f1ff; }
         """
+        BINDINGS = [("ctrl+s", "save", "Save"), ("escape", "cancel", "Cancel")]
 
         def __init__(self, spec: RunSpec):
             super().__init__()
@@ -351,20 +376,22 @@ if _TEXTUAL:
                     yield Button("Save", id="cfg-save", variant="primary")
                     yield Button("Cancel", id="cfg-cancel")
 
+        def action_save(self) -> None:
+            self.spec.name = self.query_one("#cfg-name", Input).value.strip() or self.spec.name
+            self.spec.base = self.query_one("#cfg-base", Input).value.strip()
+            self.spec.repo = self.query_one("#cfg-repo", Input).value.strip()
+            self.app.pop_screen()
+            self.app._log(f"config: run={self.spec.name!r} base={self.spec.base!r} repo={self.spec.repo or '(local)'}")
+            self.app._refresh_statusbar()
+
+        def action_cancel(self) -> None:
+            self.app.pop_screen()
+
         def on_button_pressed(self, event: Button.Pressed) -> None:
             if event.button.id == "cfg-save":
-                self.spec.name = self.query_one("#cfg-name", Input).value.strip() or self.spec.name
-                self.spec.base = self.query_one("#cfg-base", Input).value.strip()
-                self.spec.repo = self.query_one("#cfg-repo", Input).value.strip()
-                self.app.pop_screen()
-                self.app._log(f"config: run={self.spec.name!r} base={self.spec.base!r} repo={self.spec.repo or '(local)'}")
-                self.app._refresh_statusbar()
+                self.action_save()
             else:
-                self.app.pop_screen()
-
-        def on_key(self, event) -> None:
-            if event.key == "escape":
-                self.app.pop_screen()
+                self.action_cancel()
 
     class DQNTrainApp(App):
         """Transcript-first console: status bar, streaming log, prompt line."""
@@ -380,24 +407,31 @@ if _TEXTUAL:
             ("ctrl+q", "quit", "Quit"),
         ]
         CSS = """
-        Screen { background: #0b0e17; }
-        #statusbar { height: 1; background: #11162a; color: #9db8dd; padding: 0 1; }
-        #transcript { height: 1fr; padding: 0 1; }
-        #prompt-row { height: 3; border-top: solid #2b3a6e; padding: 0 1; align: left middle; }
-        #prompt-prefix { width: 3; color: #7cc4ff; text-style: bold; }
-        #prompt { height: 1; border: none; background: #0b0e17; color: #e8f1ff; }
-        #prompt:focus { border: none; background: #0b0e17; }
+        Screen { background: #080a10; }
+        #statusbar { height: 1; background: #0d1019; color: #8ea3c4; padding: 0 1; }
+        #transcript { height: 1fr; padding: 0 1; background: #080a10; }
+        #prompt-row { height: 3; border-top: solid #2b3a6e; background: #0a0d16; padding: 0 1; align: left middle; }
+        #prompt-prefix { width: 3; color: #a78bfa; text-style: bold; }
+        #prompt { height: 1; border: none; background: #0a0d16; color: #e8f1ff; }
+        #prompt:focus { border: none; background: #0a0d16; }
+        Footer { background: #0d1019; color: #5f708f; }
+        DataTable { background: #0a0d16; color: #c9d6ee; }
+        DataTable > .datatable--header { background: #11162a; color: #7cc4ff; text-style: bold; }
+        DataTable > .datatable--cursor { background: #1b2542; color: #ffffff; }
         """
 
-        def __init__(self, spec: RunSpec | None = None, dry_delay: float = 0.45):
+        def __init__(self, spec: RunSpec | None = None, dry_delay: float = 0.45, mouse: bool = True):
+            # Textual 8 takes mouse reporting as a run() option, not a
+            # constructor one; main() forwards it via app.run(mouse=...).
             super().__init__()
+            self._mouse_wanted = mouse
             self.spec = spec or example_spec()
             self.dry_delay = dry_delay
             self.statuses: dict[str, str] = {s.name: "new" for s in self.spec.stages}
 
         def compose(self) -> ComposeResult:
             yield Static("", id="statusbar")
-            yield RichLog(id="transcript", max_lines=1000, highlight=False, markup=False)
+            yield RichLog(id="transcript", max_lines=1000, highlight=False, markup=True)
             with Horizontal(id="prompt-row"):
                 yield Static("›", id="prompt-prefix")
                 yield Input(placeholder="type /help — or press ctrl+r to run", id="prompt")
@@ -410,15 +444,30 @@ if _TEXTUAL:
 
         # -- rendering helpers --------------------------------------------
         def _log(self, line: str) -> None:
-            self.query_one("#transcript", RichLog).write(line)
+            from rich.markup import escape
+
+            text = escape(line)
+            if line.startswith("›"):
+                text = f"[bold #a78bfa]{text}[/bold #a78bfa]"
+            elif line.startswith("ERROR"):
+                text = f"[bold #ff7a7a]{text}[/bold #ff7a7a]"
+            elif line.startswith("[dry-run]"):
+                text = f"[dim]{text}[/dim]"
+            elif "done" in line and "running" not in line:
+                text = f"[#7ee2a8]{text}[/#7ee2a8]"
+            self.query_one("#transcript", RichLog).write(text)
 
         def _refresh_statusbar(self) -> None:
             done = sum(1 for s in self.statuses.values() if s == "done")
+            total = len(self.spec.stages)
+            filled = int(done * 10 / total) if total else 0
+            bar_graph = "█" * filled + "░" * (10 - filled)
             bar = self.query_one("#statusbar", Static)
             store = self.spec.repo or "./dqntrain-runs (local)"
             bar.update(
-                f" {self.spec.name} · base {self.spec.base or '-'} · store {store} "
-                f"· stages {done}/{len(self.spec.stages)} done "
+                f"[bold #e8f1ff]◆ {self.spec.name}[/bold #e8f1ff]  "
+                f"[dim]{self.spec.base or '-'}[/dim]  ·  {store}  ·  "
+                f"[#7ee2a8]{bar_graph}[/] {done}/{total} done"
             )
 
         def _set_status(self, name: str, status: str) -> None:
@@ -565,11 +614,49 @@ if _TEXTUAL:
             self._run_worker(self.spec)
 
 
+def _looks_like_colab() -> bool:
+    return any(k in os.environ for k in ("COLAB_GPU", "COLAB_TPU_ADDR", "COLAB_RELEASE_TAG"))
+
+
 def main(argv=None):
-    """Console entry point: ``dqntrain-tui`` / ``python -m dqntrain.tui``."""
+    """Console entry point: ``dqntrain-tui`` / ``python -m dqntrain.tui``.
+
+    Without flags this launches the full-screen TUI. ``--dry-run`` / ``--run``
+    with an optional ``--spec run.json`` execute headless (plain stdout), for
+    SSH sessions without a tty and for Jupyter/Colab kernels. ``--no-mouse``
+    disables mouse reporting (also auto-enabled in Colab-like environments);
+    every action remains available from the keyboard.
+    """
+    parser = argparse.ArgumentParser(prog="dqntrain-tui", description="dqntrain training console")
+    parser.add_argument("--spec", help="JSON run spec (RunSpec.to_dict shape); default: example pipeline")
+    parser.add_argument("--dry-run", action="store_true", help="simulate the pipeline headless and exit")
+    parser.add_argument("--run", action="store_true", help="execute the pipeline headless and exit")
+    parser.add_argument("--no-mouse", action="store_true", help="disable mouse reporting (keyboard-only)")
+    args = parser.parse_args(argv)
+
+    if args.spec:
+        import json
+
+        spec = spec_from_dict(json.loads(Path(args.spec).read_text()))
+    else:
+        spec = example_spec()
+
+    if args.dry_run:
+        run_headless_dry(spec)
+        return
+    if args.run:
+        build_pipeline(spec).run()
+        return
+
     if not _TEXTUAL:
-        raise SystemExit("Textual is not installed. Install the TUI extra: pip install 'dqntrain[tui]'")
-    DQNTrainApp().run()
+        raise SystemExit(
+            "Textual is not installed. Install the TUI extra: pip install 'dqntrain[tui]' "
+            "(or use --dry-run/--run headless modes, which need no extra)."
+        )
+    no_mouse = args.no_mouse or os.environ.get("DQNTRAIN_TUI_NO_MOUSE") == "1" or _looks_like_colab()
+    if not sys.stdin.isatty():
+        raise SystemExit("No tty attached: use --dry-run/--run headless modes, or run inside tmux/screen over SSH.")
+    DQNTrainApp(spec=spec).run(mouse=not no_mouse)
 
 
 if __name__ == "__main__":

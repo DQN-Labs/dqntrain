@@ -31,3 +31,29 @@ are done. Real runs execute in a thread and stream stdout/stderr into the
 transcript; stage statuses afterwards are read back from the manifest, so
 what the TUI shows is always the same resumable state a wiped notebook
 would resume from.
+
+## SSH, Colab, and mouse-free use
+
+Everything is keyboard-operable: prompt commands, `ctrl+r/d/s/t/g`, `tab`
+between overlay fields, `ctrl+s` to save the config overlay, `esc` to
+close overlays. Mouse clicks are optional extras, never required.
+
+```bash
+dqntrain-tui --no-mouse                 # disable mouse reporting entirely
+DQNTRAIN_TUI_NO_MOUSE=1 dqntrain-tui    # same, via environment
+```
+
+Over SSH without a tty (or inside a Jupyter/Colab kernel, where a full
+terminal UI usually cannot run), use the headless modes — plain stdout,
+no Textual needed:
+
+```bash
+dqntrain-tui --dry-run                  # simulate the example pipeline
+dqntrain-tui --spec run.json --dry-run  # simulate a saved spec
+dqntrain-tui --spec run.json --run      # execute it for real
+```
+
+`run.json` is the `RunSpec.to_dict()` shape (`name`, `base`, `repo`,
+`four_bit`, `stages`); the TUI's `/save` command writes a Python script,
+and the same spec can be dumped with `RunSpec.to_dict()` from Python.
+In Colab-like environments mouse reporting is disabled automatically.
