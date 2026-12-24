@@ -33,6 +33,10 @@ dependencies = [
 [project.optional-dependencies]
 eval = ["lm-eval>=0.4"]
 test = ["pytest>=7"]
+tui = ["textual>=0.60"]
+
+[project.scripts]
+dqntrain-tui = "dqntrain.tui:main"
 
 [tool.setuptools.packages.find]
 include = ["dqntrain*"]
