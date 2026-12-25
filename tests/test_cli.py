@@ -64,3 +64,34 @@ def test_doctor_runs(capsys):
     out = capsys.readouterr().out
     assert "python:" in out
     assert "hf_token_present:" in out
+
+
+def test_missing_spec_is_clean_cli_error(capsys):
+    import pytest
+
+    from dqntrain.cli import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["run", "--spec", "/nonexistent/spec.json", "--dry-run"])
+    assert exc.value.code not in (0, None)
+    assert "spec file not found" in str(exc.value)
+
+
+def test_bad_json_spec_is_clean_cli_error(tmp_path, capsys):
+    import pytest
+
+    from dqntrain.cli import main
+
+    bad = tmp_path / "bad.json"
+    bad.write_text("{not json")
+    with pytest.raises(SystemExit) as exc:
+        main(["validate", "--spec", str(bad)])
+    assert exc.value.code not in (0, None)
+    assert "invalid JSON" in str(exc.value)
+
+
+def test_report_missing_run_returns_2(tmp_path, capsys):
+    from dqntrain.cli import main
+
+    assert main(["report", "--run", "ghost", "--store-root", str(tmp_path)]) == 2
+    assert "no manifest" in capsys.readouterr().err
