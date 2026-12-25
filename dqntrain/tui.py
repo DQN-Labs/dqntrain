@@ -24,6 +24,12 @@ try:  # Optional dependency; the pure builders below must work without it.
     from textual import work
     from textual.app import App, ComposeResult
     from textual.containers import Horizontal, Vertical
+
+    try:
+        from textual.containers import VerticalScroll
+    except ImportError:  # textual < ~0.47 kept it in widgets
+        from textual.widgets import VerticalScroll
+
     from textual.screen import Screen
     from textual.widgets import Button, Checkbox, DataTable, Footer, Input, Label, RichLog, Select, Static
     from textual.widget import Widget

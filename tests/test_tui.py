@@ -167,6 +167,30 @@ def test_parse_add_with_settings():
     assert stage.packing is True
 
 
+def test_stage_edit_screen_opens():
+    """Regression: StageEditScreen compose must not NameError (VerticalScroll import)."""
+    pytest.importorskip("textual")
+    from dqntrain.tui import DQNTrainApp, FlowScreen, StageEditScreen
+
+    async def _run():
+        app = DQNTrainApp(dry_delay=0)
+        async with app.run_test(size=(160, 50)) as pilot:
+            await pilot.press(*"/flow")
+            await pilot.press("enter")
+            await pilot.pause(0.5)
+            assert isinstance(app.screen, FlowScreen)
+            await pilot.press("enter")  # edit selected stage
+            await pilot.pause(0.5)
+            assert isinstance(app.screen, StageEditScreen)
+            await pilot.press("escape")
+            await pilot.pause(0.3)
+            assert isinstance(app.screen, FlowScreen)
+
+    import asyncio
+
+    asyncio.run(_run())
+
+
 def test_tui_mounts_without_mouse():
     pytest.importorskip("textual")
     from dqntrain.tui import DQNTrainApp
