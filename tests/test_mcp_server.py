@@ -67,4 +67,10 @@ def test_server_registers_tools():
         return {t.name for t in tools}
 
     names = asyncio.run(_names())
-    assert names == {"dqntrain_status", "dqntrain_plan", "dqntrain_run", "dqntrain_list_runs"}
+    assert names == {
+        "dqntrain_status",
+        "dqntrain_plan",
+        "dqntrain_run",
+        "dqntrain_list_runs",
+        "dqntrain_report",
+    }

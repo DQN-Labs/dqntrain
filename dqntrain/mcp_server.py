@@ -144,6 +144,14 @@ def build_server():
         """List runs in a store (local root or HF repo), with stage tallies."""
         return list_runs(repo, local_store)
 
+    @server.tool()
+    def dqntrain_report(run: str, repo: str = "", local_store: str = "") -> dict:
+        """Markdown + SVG progress report for one run, read from its store."""
+        from .report import build_report
+
+        markdown, svg = build_report(_store(repo, local_store), run)
+        return {"run": run, "markdown": markdown, "svg": svg}
+
     return server
 
 
