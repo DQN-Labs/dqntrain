@@ -151,6 +151,25 @@ the merged model is uploaded to that repo; repos created this way are private.
 When a run restarts mid-pipeline, adapters are loaded back with PEFT
 (`PeftModel.from_pretrained(..., is_trainable=True)`) on top of the base model.
 
+## ExportGGUF
+
+```python
+export = dq.ExportGGUF("gguf", push_to="you/model-v1-gguf", out_dtype="q4_k_m")
+```
+
+Merges the current adapter into the base (same dequantized save as
+`Merge`), then runs llama.cpp's `convert_hf_to_gguf.py` on the merged
+folder and finishes with the `.gguf` in the stage's `final/` artifact.
+`push_to` uploads just the GGUF file(s) to a sibling Hub repo (created
+private). The converter is located via, in order: the `converter=`
+argument, `$LLAMA_CPP_DIR/convert_hf_to_gguf.py`, or
+`convert_hf_to_gguf.py` on `PATH`; `extra_args` are forwarded verbatim.
+Conversion failures raise with the converter's stderr tail attached.
+
+Place it after `Merge` (or directly after training stages — it merges
+for you). This is the step that used to be a manual notebook conversion
+for every release.
+
 ## Eval
 
 ```python

@@ -73,4 +73,5 @@ def test_server_registers_tools():
         "dqntrain_run",
         "dqntrain_list_runs",
         "dqntrain_report",
+        "dqntrain_validate_data",
     }

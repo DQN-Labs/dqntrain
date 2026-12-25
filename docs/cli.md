@@ -9,6 +9,7 @@ dqntrain run --spec run.json --dry-run    # simulate: no model load, no store wr
 dqntrain plan --spec run.json             # print the pipeline without running
 dqntrain status --run nexus-v1 --repo you/ckpt
 dqntrain runs --store-root ./dqntrain-runs
+dqntrain validate --spec run.json         # check every stage dataset (rows/columns/sample)
 dqntrain report --run nexus-v1 --repo you/ckpt   # writes <run>-report.md + <run>-progress.svg
 dqntrain doctor                           # env, token presence, GPU tools, extras
 ```
