@@ -7,10 +7,10 @@
 | Name | Kind | Purpose |
 |---|---|---|
 | `Sequential` | class | Pipeline: `add`, `run`, `summary`, `plan`, `status`, `rerun`, `reset` |
-| `SFT`, `DPO`, `GRPO`, `Merge`, `Eval`, `Custom` | classes | Stages |
+| `SFT`, `DPO`, `GRPO`, `Reward`, `Merge`, `Eval`, `Custom` | classes | Stages |
 | `Data`, `LoRA`, `Train`, `Load` | classes | Config helpers |
 | `env_report()` | function | Print detected environment versions |
-| `__version__` | string | `"1.0.0"` |
+| `__version__` | string | package version |
 
 ## Stage constructors
 
@@ -18,6 +18,7 @@
 dq.SFT(name, data, lora=None, train=None, save_every=None, format="chatml", callbacks=None)
 dq.DPO(name, data, lora=None, train=None, save_every=None, callbacks=None)
 dq.GRPO(name, data, reward_funcs, reward_weights=None, lora=None, train=None, save_every=None, callbacks=None)
+dq.Reward(name, data, lora=None, train=None, save_every=None, callbacks=None)
 dq.Merge(name, push_to=None, dtype="bf16")
 dq.Eval(name, tasks, limit=None)
 dq.Custom(name, fn, data=None, save_every=None)
@@ -97,3 +98,25 @@ ctx.log(dict)                      # append a line to logs/<stage>.jsonl
 ```
 
 See [Custom stages](custom-stages.md).
+
+## Interfaces over the same spec
+
+`RunSpec`/`StageSpec` (`dqntrain.tui`) are the JSON-serializable pipeline
+description shared by every surface:
+
+```python
+from dqntrain.tui import RunSpec, StageSpec, build_pipeline, spec_from_dict
+
+spec = RunSpec(name="...", base="...", repo="you/ckpt", stages=[StageSpec("SFT", "sft", "org/data")])
+pipe = build_pipeline(spec)          # same objects as the library API
+data = spec.to_dict()                # JSON-safe; spec_from_dict(data) inverts it
+```
+
+| Module | Entry points |
+|---|---|
+| `dqntrain.cli` | `main()` — `dqntrain run/plan/status/runs/report/doctor` |
+| `dqntrain.tui` | `DQNTrainApp`, `parse_command`, `simulate`, `spec_to_script`, `run_headless_dry` |
+| `dqntrain.mcp_server` | `build_server()`, `status`, `plan`, `run_pipeline`, `list_runs` |
+| `dqntrain.report` | `build_report(store, run)`, `markdown_report`, `progress_svg` |
+
+See [TUI console](tui.md), [MCP server](mcp.md), and [CLI & reports](cli.md).

@@ -118,3 +118,22 @@ pipe.reset(confirm=True)     # delete this run's folder in the store
 
 `reset()` requires `confirm=True` since it deletes the run in the store.
 Checkpoints are kept indefinitely by default; pruning is out of scope for v1.
+
+## What a resume actually restores
+
+On restart, a stage's own last checkpoint is downloaded (adapter weights
+*plus* optimizer/scheduler/RNG state when `full_state=True`), and training
+continues mid-epoch with the trainer's `resume_from_checkpoint`. Earlier
+stages' contributions are already inside the adapter weights, so resuming
+never replays them. Per-checkpoint loss curves live in
+`logs/<stage>.jsonl` in the store — the same lines the
+[report](cli.md) command reads its "last loss" from.
+
+## Reading a manifest by hand
+
+Everything the TUI/CLI/MCP status surfaces is derived from this one JSON
+file per run (`<run>/dqntrain.json`). If a run looks wrong, read it
+directly: `status` per stage, `config_hash` chains, the checkpoint list
+(step + store-relative path), and the `lock` block are all there is to
+know. Orphaned checkpoint folders (crash between upload and manifest
+commit) are ignored by design — deleting them by hand is always safe.
