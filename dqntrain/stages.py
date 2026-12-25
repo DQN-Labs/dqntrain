@@ -9,7 +9,7 @@ from .config import LoRA, Train, as_data
 from .data import load_stage_data
 
 FORMATS = ("chatml", "text", "template")
-TRAINING_KINDS = ("SFT", "DPO", "GRPO")
+TRAINING_KINDS = ("SFT", "DPO", "GRPO", "Reward")
 
 
 def _trainer_cls(kind):
@@ -21,6 +21,10 @@ def _trainer_cls(kind):
         from trl import DPOTrainer
 
         return DPOTrainer
+    if kind == "Reward":
+        from trl import RewardTrainer
+
+        return RewardTrainer
     from trl import GRPOTrainer
 
     return GRPOTrainer
@@ -35,6 +39,10 @@ def _config_cls(kind):
         from trl import DPOConfig
 
         return DPOConfig
+    if kind == "Reward":
+        from trl import RewardConfig
+
+        return RewardConfig
     from trl import GRPOConfig
 
     return GRPOConfig
@@ -76,6 +84,26 @@ class GRPO:
         self.data = as_data(data)
         self.reward_funcs = list(reward_funcs)
         self.reward_weights = reward_weights
+        self.lora = lora if lora is not None else LoRA()
+        self.train = train if train is not None else Train()
+        self.save_every = save_every
+        self.callbacks = list(callbacks) if callbacks else []
+
+
+class Reward:
+    """Reward-model stage (TRL ``RewardTrainer``) over chosen/rejected pairs.
+
+    The trained reward model is saved like any other stage's final model;
+    point a later GRPO stage's reward functions at it, or use it to score
+    candidates offline. Data rows carry ``chosen``/``rejected`` columns
+    (same shape as DPO data).
+    """
+
+    kind = "Reward"
+
+    def __init__(self, name, data, lora=None, train=None, save_every=None, callbacks=None):
+        self.name = name
+        self.data = as_data(data)
         self.lora = lora if lora is not None else LoRA()
         self.train = train if train is not None else Train()
         self.save_every = save_every

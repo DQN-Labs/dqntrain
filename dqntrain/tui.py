@@ -25,7 +25,7 @@ try:  # Optional dependency; the pure builders below must work without it.
     from textual.app import App, ComposeResult
     from textual.containers import Horizontal, Vertical
     from textual.screen import Screen
-    from textual.widgets import Button, DataTable, Footer, Input, Label, RichLog, Select, Static
+    from textual.widgets import Button, Checkbox, DataTable, Footer, Input, Label, RichLog, Select, Static
     from textual.widget import Widget
 
     _TEXTUAL = True
@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover - exercised only without the extra
     _TEXTUAL = False
 
 
-STAGE_KINDS = ("SFT", "DPO", "GRPO", "Merge", "Eval")
+STAGE_KINDS = ("SFT", "DPO", "GRPO", "Reward", "Merge", "Eval")
 
 
 @dataclass
@@ -54,6 +54,19 @@ class StageSpec:
     limit: int | None = None
     push_to: str = ""
     dtype: str = "bf16"
+    # LoRA + trainer knobs surfaced by the TUI (unset = library defaults).
+    lora_r: int = 16
+    lora_alpha: int = 16
+    lora_dropout: float = 0.0
+    packing: bool = False
+    completion_only_loss: bool = False
+    temperature: float | None = None
+    top_p: float | None = None
+    warmup_ratio: float | None = None
+    lr_scheduler_type: str = ""
+    optim: str = ""
+    weight_decay: float | None = None
+    logging_steps: int | None = None
 
     def to_dict(self):
         return {
@@ -70,6 +83,18 @@ class StageSpec:
             "limit": self.limit,
             "push_to": self.push_to,
             "dtype": self.dtype,
+            "lora_r": self.lora_r,
+            "lora_alpha": self.lora_alpha,
+            "lora_dropout": self.lora_dropout,
+            "packing": self.packing,
+            "completion_only_loss": self.completion_only_loss,
+            "temperature": self.temperature,
+            "top_p": self.top_p,
+            "warmup_ratio": self.warmup_ratio,
+            "lr_scheduler_type": self.lr_scheduler_type,
+            "optim": self.optim,
+            "weight_decay": self.weight_decay,
+            "logging_steps": self.logging_steps,
         }
 
 
@@ -81,6 +106,8 @@ class RunSpec:
     base: str = "Qwen/Qwen3-4B"
     repo: str = ""  # Empty means a local store under ./dqntrain-runs.
     four_bit: bool = False
+    max_seq_length: int = 2048
+    store_root: str = ""  # Local store root override (empty = env/default).
     stages: list[StageSpec] = field(default_factory=list)
 
     def to_dict(self):
@@ -89,6 +116,8 @@ class RunSpec:
             "base": self.base,
             "repo": self.repo,
             "four_bit": self.four_bit,
+            "max_seq_length": self.max_seq_length,
+            "store_root": self.store_root,
             "stages": [s.to_dict() for s in self.stages],
         }
 
@@ -111,11 +140,33 @@ def build_stage(spec: StageSpec):
     import dqntrain as dq
     from dqntrain.rewards import contains_reward, format_reward
 
-    train = dq.Train(epochs=spec.epochs, lr=spec.lr, batch=spec.batch, grad_accum=spec.grad_accum)
+    train_kwargs = dict(epochs=spec.epochs, lr=spec.lr, batch=spec.batch, grad_accum=spec.grad_accum)
+    if spec.warmup_ratio is not None:
+        train_kwargs["warmup_ratio"] = spec.warmup_ratio
+    if spec.lr_scheduler_type:
+        train_kwargs["lr_scheduler_type"] = spec.lr_scheduler_type
+    if spec.optim:
+        train_kwargs["optim"] = spec.optim
+    if spec.weight_decay is not None:
+        train_kwargs["weight_decay"] = spec.weight_decay
+    if spec.logging_steps is not None:
+        train_kwargs["logging_steps"] = spec.logging_steps
     if spec.kind == "SFT":
-        return dq.SFT(spec.name, data=dq.Data(spec.data), train=train, save_every=spec.save_every)
+        train_kwargs["packing"] = spec.packing
+        train_kwargs["completion_only_loss"] = spec.completion_only_loss
+    if spec.kind == "GRPO":
+        if spec.temperature is not None:
+            train_kwargs["temperature"] = spec.temperature
+        if spec.top_p is not None:
+            train_kwargs["top_p"] = spec.top_p
+    train = dq.Train(**train_kwargs)
+    lora = dq.LoRA(r=spec.lora_r, alpha=spec.lora_alpha, dropout=spec.lora_dropout)
+    if spec.kind == "SFT":
+        return dq.SFT(spec.name, data=dq.Data(spec.data), lora=lora, train=train, save_every=spec.save_every)
     if spec.kind == "DPO":
-        return dq.DPO(spec.name, data=dq.Data(spec.data), train=train, save_every=spec.save_every)
+        return dq.DPO(spec.name, data=dq.Data(spec.data), lora=lora, train=train, save_every=spec.save_every)
+    if spec.kind == "Reward":
+        return dq.Reward(spec.name, data=dq.Data(spec.data), lora=lora, train=train, save_every=spec.save_every)
     if spec.kind == "GRPO":
         if spec.reward == "format+boxed":
             funcs, weights = [format_reward(r"\\boxed\{.*\}"), contains_reward("\\boxed")], [0.2, 1.0]
@@ -127,6 +178,7 @@ def build_stage(spec: StageSpec):
             data=dq.Data(spec.data),
             reward_funcs=funcs,
             reward_weights=weights,
+            lora=lora,
             train=train,
             save_every=spec.save_every,
         )
@@ -147,12 +199,12 @@ def build_pipeline(spec: RunSpec, cache_dir=None):
     if cache_dir is not None:
         kwargs["cache_dir"] = str(cache_dir)
     store: object = HFStore(spec.repo) if spec.repo else LocalStore(
-        Path(os.environ.get("DQNTRAIN_TUI_STORE", "./dqntrain-runs"))
+        Path(spec.store_root or os.environ.get("DQNTRAIN_TUI_STORE", "./dqntrain-runs"))
     )
     return dq.Sequential(
         spec.name,
         base=spec.base or None,
-        load=dq.Load(four_bit=spec.four_bit),
+        load=dq.Load(four_bit=spec.four_bit, max_seq_length=spec.max_seq_length),
         stages=[build_stage(s) for s in spec.stages],
         store=store,
         **kwargs,
@@ -170,6 +222,8 @@ def spec_from_dict(data: dict) -> RunSpec:
         base=data.get("base", ""),
         repo=data.get("repo", ""),
         four_bit=bool(data.get("four_bit", False)),
+        max_seq_length=int(data.get("max_seq_length", 2048)),
+        store_root=data.get("store_root", ""),
         stages=stages,
     )
 
@@ -214,23 +268,46 @@ def spec_to_script(spec: RunSpec) -> str:
         f"    repo={spec.repo!r}," if spec.repo else "    # repo omitted: set repo=... to use a Hugging Face store,",
         "    # or pass store=dq.hub.LocalStore(...) for a local one.",
         f"    base={spec.base!r},",
-        f"    load=dq.Load(four_bit={spec.four_bit}),",
+        f"    load=dq.Load(four_bit={spec.four_bit}, max_seq_length={spec.max_seq_length}),",
         "    stages=[",
     ]
+
+    def _train_str(s: StageSpec) -> str:
+        kw = dict(epochs=s.epochs, lr=s.lr, batch=s.batch, grad_accum=s.grad_accum)
+        if s.kind == "SFT":
+            kw["packing"] = s.packing
+            kw["completion_only_loss"] = s.completion_only_loss
+        if s.kind == "GRPO":
+            if s.temperature is not None:
+                kw["temperature"] = s.temperature
+            if s.top_p is not None:
+                kw["top_p"] = s.top_p
+        if s.warmup_ratio is not None:
+            kw["warmup_ratio"] = s.warmup_ratio
+        if s.lr_scheduler_type:
+            kw["lr_scheduler_type"] = s.lr_scheduler_type
+        if s.optim:
+            kw["optim"] = s.optim
+        if s.weight_decay is not None:
+            kw["weight_decay"] = s.weight_decay
+        if s.logging_steps is not None:
+            kw["logging_steps"] = s.logging_steps
+        inner = ", ".join(f"{k}={v!r}" for k, v in kw.items())
+        return f"dq.Train({inner})"
+
     for s in spec.stages:
-        if s.kind in ("SFT", "DPO"):
+        lora_str = f"lora=dq.LoRA(r={s.lora_r}, alpha={s.lora_alpha}, dropout={s.lora_dropout}), "
+        if s.kind in ("SFT", "DPO", "Reward"):
             lines.append(
                 f"        dq.{s.kind}({s.name!r}, data=dq.Data({s.data!r}), "
-                f"train=dq.Train(epochs={s.epochs}, lr={s.lr}, batch={s.batch}, grad_accum={s.grad_accum}), "
-                f"save_every={s.save_every}),"
+                f"{lora_str}train={_train_str(s)}, save_every={s.save_every}),"
             )
         elif s.kind == "GRPO":
             pattern = "\\boxed" if s.reward in ("", "boxed") else s.reward
             lines.append(
                 f"        dq.GRPO({s.name!r}, data=dq.Data({s.data!r}), "
                 f"reward_funcs=[contains_reward({pattern!r})], "
-                f"train=dq.Train(epochs={s.epochs}, lr={s.lr}, batch={s.batch}, grad_accum={s.grad_accum}), "
-                f"save_every={s.save_every}),"
+                f"{lora_str}train={_train_str(s)}, save_every={s.save_every}),"
             )
         elif s.kind == "Merge":
             lines.append(f"        dq.Merge({s.name!r}, push_to={s.push_to or None!r}, dtype={s.dtype!r}),")
@@ -256,7 +333,10 @@ def spec_to_script(spec: RunSpec) -> str:
 HELP_TEXT = """commands:
   /run                  run the pipeline for real (ctrl+r)
   /dry                  dry run: simulate stages, load nothing (ctrl+d)
-  /add <kind> <name> <dataset> [k=v ...]   add a stage (epochs/lr/batch/grad_accum/save_every)
+  /add <kind> <name> <dataset> [k=v ...]   add a stage (epochs/lr/batch/grad_accum/save_every,
+                                           lora_r/lora_alpha/lora_dropout, packing,
+                                           completion_only_loss, temperature/top_p, warmup_ratio, optim)
+  /mcp                  how to launch the dqntrain MCP server for agents
   /remove [name]        remove last stage, or the named one
   /flow                 flowchart canvas: click/drag stages, palette to add (ctrl+f)
   /stages               show the stage list overlay (ctrl+t)
@@ -268,8 +348,10 @@ HELP_TEXT = """commands:
   /help                 this message
   /quit                 exit (ctrl+q)"""
 
-_INT_KEYS = {"batch", "grad_accum", "save_every", "limit"}
-_FLOAT_KEYS = {"epochs", "lr"}
+_INT_KEYS = {"batch", "grad_accum", "save_every", "limit", "lora_r", "lora_alpha", "logging_steps"}
+_FLOAT_KEYS = {"epochs", "lr", "lora_dropout", "temperature", "top_p", "warmup_ratio", "weight_decay"}
+_BOOL_KEYS = {"packing", "completion_only_loss"}
+_STR_KEYS = {"reward", "tasks", "push_to", "dtype", "lr_scheduler_type", "optim"}
 
 
 def parse_command(text: str) -> dict:
@@ -281,7 +363,7 @@ def parse_command(text: str) -> dict:
         return {"type": "word", "word": raw.split()[0].lower()}
     parts = raw[1:].split()
     cmd, args = parts[0].lower(), parts[1:]
-    if cmd in ("run", "dry", "status", "stages", "config", "example", "clear", "help", "flow"):
+    if cmd in ("run", "dry", "status", "stages", "config", "example", "clear", "help", "flow", "mcp"):
         return {"type": cmd}
     if cmd in ("quit", "exit", "q"):
         return {"type": "quit"}
@@ -304,7 +386,9 @@ def parse_command(text: str) -> dict:
                 setattr(spec, key, int(float(value)))
             elif key in _FLOAT_KEYS:
                 setattr(spec, key, float(value))
-            elif key in ("reward", "tasks", "push_to", "dtype"):
+            elif key in _BOOL_KEYS:
+                setattr(spec, key, value.lower() in ("1", "true", "yes"))
+            elif key in _STR_KEYS:
                 setattr(spec, key, value)
             else:
                 return {"type": "error", "message": f"unknown option {key!r}"}
@@ -380,6 +464,9 @@ if _TEXTUAL:
                 yield Input(value=self.spec.base, id="cfg-base")
                 yield Label("HF store repo (empty = local ./dqntrain-runs)")
                 yield Input(value=self.spec.repo, id="cfg-repo")
+                yield Label("max_seq_length")
+                yield Input(value=str(self.spec.max_seq_length), id="cfg-max-seq")
+                yield Checkbox("load in 4-bit (four_bit)", value=self.spec.four_bit, id="cfg-four-bit")
                 with Horizontal():
                     yield Button("Save", id="cfg-save", variant="primary")
                     yield Button("Cancel", id="cfg-cancel")
@@ -388,6 +475,12 @@ if _TEXTUAL:
             self.spec.name = self.query_one("#cfg-name", Input).value.strip() or self.spec.name
             self.spec.base = self.query_one("#cfg-base", Input).value.strip()
             self.spec.repo = self.query_one("#cfg-repo", Input).value.strip()
+            try:
+                self.spec.max_seq_length = int(float(self.query_one("#cfg-max-seq", Input).value or 2048))
+            except ValueError:
+                self.app._log("config: max_seq_length must be a number")
+                return
+            self.spec.four_bit = bool(self.query_one("#cfg-four-bit", Checkbox).value)
             self.app.pop_screen()
             self.app._log(f"config: run={self.spec.name!r} base={self.spec.base!r} repo={self.spec.repo or '(local)'}")
             self.app._refresh_statusbar()
@@ -592,7 +685,7 @@ if _TEXTUAL:
 
         def compose(self) -> ComposeResult:
             s = self.stage
-            with Vertical(id="edit-box"):
+            with VerticalScroll(id="edit-box"):
                 yield Static(f"EDIT STAGE — {s.name}", id="edit-title")
                 yield Label("kind")
                 yield Select([(k, k) for k in STAGE_KINDS], value=s.kind, id="ed-kind")
@@ -606,6 +699,22 @@ if _TEXTUAL:
                 yield Input(value=str(s.batch), id="ed-batch")
                 yield Input(value=str(s.grad_accum), id="ed-grad")
                 yield Input(value=str(s.save_every), id="ed-save")
+                yield Label("LoRA r · alpha · dropout")
+                yield Input(value=str(s.lora_r), id="ed-lora-r")
+                yield Input(value=str(s.lora_alpha), id="ed-lora-alpha")
+                yield Input(value=str(s.lora_dropout), id="ed-lora-dropout")
+                yield Label("SFT: packing · completion_only_loss (true/false)")
+                yield Input(value=str(s.packing).lower(), id="ed-packing")
+                yield Input(value=str(s.completion_only_loss).lower(), id="ed-col")
+                yield Label("GRPO sampling: temperature · top_p (blank = default)")
+                yield Input(value="" if s.temperature is None else str(s.temperature), id="ed-temp")
+                yield Input(value="" if s.top_p is None else str(s.top_p), id="ed-top-p")
+                yield Label("warmup_ratio · lr_scheduler · optim · weight_decay · logging_steps")
+                yield Input(value="" if s.warmup_ratio is None else str(s.warmup_ratio), id="ed-warmup")
+                yield Input(value=s.lr_scheduler_type, id="ed-sched")
+                yield Input(value=s.optim, id="ed-optim")
+                yield Input(value="" if s.weight_decay is None else str(s.weight_decay), id="ed-wd")
+                yield Input(value="" if s.logging_steps is None else str(s.logging_steps), id="ed-log-steps")
                 with Horizontal():
                     yield Button("Save", id="ed-save-btn", variant="primary")
                     yield Button("Delete stage", id="ed-delete")
@@ -623,12 +732,32 @@ if _TEXTUAL:
                 self.stage.push_to = data
             else:
                 self.stage.data = data
+            def _opt_float(sel):
+                raw = q(sel)
+                return float(raw) if raw else None
+
+            def _opt_int(sel):
+                raw = q(sel)
+                return int(float(raw)) if raw else None
+
             try:
                 self.stage.epochs = float(q("#ed-epochs") or 1)
                 self.stage.lr = float(q("#ed-lr") or 2e-4)
                 self.stage.batch = int(float(q("#ed-batch") or 1))
                 self.stage.grad_accum = int(float(q("#ed-grad") or 1))
                 self.stage.save_every = int(float(q("#ed-save") or 50))
+                self.stage.lora_r = int(float(q("#ed-lora-r") or 16))
+                self.stage.lora_alpha = int(float(q("#ed-lora-alpha") or 16))
+                self.stage.lora_dropout = float(q("#ed-lora-dropout") or 0)
+                self.stage.packing = q("#ed-packing").lower() in ("1", "true", "yes")
+                self.stage.completion_only_loss = q("#ed-col").lower() in ("1", "true", "yes")
+                self.stage.temperature = _opt_float("#ed-temp")
+                self.stage.top_p = _opt_float("#ed-top-p")
+                self.stage.warmup_ratio = _opt_float("#ed-warmup")
+                self.stage.lr_scheduler_type = q("#ed-sched")
+                self.stage.optim = q("#ed-optim")
+                self.stage.weight_decay = _opt_float("#ed-wd")
+                self.stage.logging_steps = _opt_int("#ed-log-steps")
             except ValueError:
                 self.app._log("edit: numeric fields must be numbers")
                 return
@@ -1056,6 +1185,9 @@ if _TEXTUAL:
             elif kind == "remove":
                 removed = self._remove_stage(action.get("name"))
                 self._log(f"removed stage {removed!r}" if removed else "nothing to remove")
+            elif kind == "mcp":
+                self._log("MCP server: pip install 'dqntrain[mcp]' then run `dqntrain-mcp` (stdio).")
+                self._log("Tools: dqntrain_status, dqntrain_plan, dqntrain_run, dqntrain_list_runs. See docs (MCP server).")
             elif kind == "flow":
                 self.action_show_flow()
             elif kind == "stages":

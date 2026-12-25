@@ -137,6 +137,36 @@ def test_flow_screen_keyboard_and_palette():
     asyncio.run(_run())
 
 
+def test_build_stage_reward_and_settings():
+    from dqntrain.tui import build_stage
+
+    reward = build_stage(StageSpec("Reward", "rm", "org/prefs", epochs=2, lr=1e-5, warmup_ratio=0.1))
+    assert reward.kind == "Reward"
+    assert reward.train.values["warmup_ratio"] == 0.1
+    assert reward.lora.values["r"] == 16
+
+    sft = build_stage(
+        StageSpec("SFT", "s", "org/d", lora_r=32, lora_alpha=64, packing=True, completion_only_loss=True)
+    )
+    assert sft.lora.values["r"] == 32
+    assert sft.lora.values["lora_alpha"] == 64
+    assert sft.train.values["packing"] is True
+    assert sft.train.values["completion_only_loss"] is True
+
+    grpo = build_stage(StageSpec("GRPO", "g", "org/d", temperature=0.9, top_p=0.95))
+    assert grpo.train.values["temperature"] == 0.9
+    assert grpo.train.values["top_p"] == 0.95
+
+
+def test_parse_add_with_settings():
+    added = parse_command("/add GRPO g org/d temperature=0.9 lora_r=32 packing=true")
+    assert added["type"] == "add"
+    stage = added["stage"]
+    assert stage.temperature == 0.9
+    assert stage.lora_r == 32
+    assert stage.packing is True
+
+
 def test_tui_mounts_without_mouse():
     pytest.importorskip("textual")
     from dqntrain.tui import DQNTrainApp

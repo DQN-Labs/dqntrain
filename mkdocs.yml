@@ -32,3 +32,4 @@ nav:
   - Environment: environment.md
   - API reference: api.md
   - TUI console: tui.md
+  - MCP server: mcp.md

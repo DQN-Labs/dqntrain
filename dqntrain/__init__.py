@@ -2,9 +2,9 @@
 from .config import Data, Load, LoRA, Train
 from .env import env_report
 from .pipeline import Sequential
-from .stages import Custom, DPO, Eval, GRPO, Merge, SFT
+from .stages import Custom, DPO, Eval, GRPO, Merge, Reward, SFT
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "Sequential",
@@ -12,6 +12,7 @@ __all__ = [
     "DPO",
     "GRPO",
     "Merge",
+    "Reward",
     "Eval",
     "Custom",
     "Data",

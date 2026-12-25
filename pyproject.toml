@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dqntrain"
-version = "0.2.0"
+version = "0.3.0"
 description = "Simple, resumable transformers + PEFT + TRL training pipelines with Hugging Face-backed state"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -34,9 +34,11 @@ dependencies = [
 eval = ["lm-eval>=0.4"]
 test = ["pytest>=7"]
 tui = ["textual>=0.60"]
+mcp = ["mcp>=1.2"]
 
 [project.scripts]
 dqntrain-tui = "dqntrain.tui:main"
+dqntrain-mcp = "dqntrain.mcp_server:main"
 
 [tool.setuptools.packages.find]
 include = ["dqntrain*"]
