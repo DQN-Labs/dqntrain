@@ -15,6 +15,7 @@ Full documentation lives in [`docs/`](docs/index.md) and builds with MkDocs:
 - [Rewards](docs/rewards.md)
 - [API reference](docs/api.md)
 - [TUI console](docs/tui.md)
+- [MCP server](docs/mcp.md)
 
 [`examples/quick_test.ipynb`](examples/quick_test.ipynb) runs every stage type on Qwen3-0.6B 4-bit in ~10 minutes:
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/DQN-Labs/dqntrain/blob/main/examples/quick_test.ipynb)

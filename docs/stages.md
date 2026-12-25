@@ -88,6 +88,18 @@ grpo = dq.GRPO("grpo-code",
 - Data needs a `prompt` column. All other columns are passed through to the
   reward functions as keyword arguments.
 
+## Reward
+
+```python
+reward = dq.Reward("rm", data=dq.Data("org/preferences"))
+```
+
+Trains a reward model with TRL's `RewardTrainer` over `chosen`/`rejected`
+pairs (the same shape as DPO data). The reward model is saved like any
+other stage's final model — score candidates offline, or feed the stage
+into a later GRPO run's reward functions. LoRA and train options work
+exactly as in SFT/DPO (`dq.LoRA(...)`, `dq.Train(...)` passthrough).
+
 ## Merge
 
 ```python

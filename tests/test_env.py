@@ -16,7 +16,9 @@ def test_env_report_prints_and_returns(capsys):
     info = env_report()
     out = capsys.readouterr().out
     assert "python:" in out
-    assert "dqntrain: 1.0.0" in out
+    import dqntrain
+
+    assert f"dqntrain: {dqntrain.__version__}" in out
     assert info["trl"]
 
 
