@@ -9,7 +9,7 @@ description = "Simple, resumable transformers + PEFT + TRL training pipelines wi
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
-authors = [{ name = "Srikanth Vattikuti" }]
+authors = [{ name = "DQN Labs" }]
 keywords = ["llm", "fine-tuning", "peft", "lora", "trl", "huggingface", "training"]
 classifiers = [
     "Development Status :: 5 - Production/Stable",
