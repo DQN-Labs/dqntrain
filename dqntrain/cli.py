@@ -55,6 +55,22 @@ def _cmd_plan(args) -> int:
     return 0
 
 
+def _cmd_validate(args) -> int:
+    from .validate import validate_spec
+
+    results = validate_spec(_load_spec(args.spec))
+    bad = 0
+    for r in results:
+        if r["status"] == "ok":
+            print(f"{r['name']} ({r['kind']}): ok — {r['rows']} rows, columns={r['columns']}")
+        elif r["status"] == "skipped":
+            print(f"{r['name']} ({r['kind']}): skipped — {r['reason']}")
+        else:
+            bad += 1
+            print(f"{r['name']} ({r['kind']}): ERROR — {r['error']}")
+    return 1 if bad else 0
+
+
 def _cmd_status(args) -> int:
     from .mcp_server import status
 
@@ -143,6 +159,10 @@ def main(argv=None) -> int:
     p_report.add_argument("--store-root", default="")
     p_report.add_argument("--out-dir", default=".")
     p_report.set_defaults(func=_cmd_report)
+
+    p_validate = sub.add_parser("validate", help="check every stage dataset in a spec (rows, columns, sample)")
+    p_validate.add_argument("--spec", required=True)
+    p_validate.set_defaults(func=_cmd_validate)
 
     p_doctor = sub.add_parser("doctor", help="environment, credentials, GPU and extras check")
     p_doctor.set_defaults(func=_cmd_doctor)

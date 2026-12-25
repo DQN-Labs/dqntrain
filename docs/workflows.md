@@ -104,6 +104,7 @@ resumes per-arm instead of restarting.
    summary to paste into the model card.
 3. Write the model card from the report: base model, data, stages,
    eval numbers, known limits.
-4. Convert a GGUF sibling with llama.cpp's converter from the merged
-   repo, and link it from the card — most local users run GGUF.
+4. Add an `ExportGGUF` stage after `Merge` to produce the GGUF sibling
+   in-pipeline (see [Stages](stages.md#exportgguf)), and link it from
+   the card — most local users run GGUF.
 5. Credit any grant/sponsor compute on the card.

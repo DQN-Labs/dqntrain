@@ -33,7 +33,7 @@ except ImportError:  # pragma: no cover - exercised only without the extra
     _TEXTUAL = False
 
 
-STAGE_KINDS = ("SFT", "DPO", "GRPO", "Reward", "Merge", "Eval")
+STAGE_KINDS = ("SFT", "DPO", "GRPO", "Reward", "Merge", "ExportGGUF", "Eval")
 
 
 @dataclass
@@ -184,6 +184,9 @@ def build_stage(spec: StageSpec):
         )
     if spec.kind == "Merge":
         return dq.Merge(spec.name, push_to=spec.push_to or None, dtype=spec.dtype)
+    if spec.kind == "ExportGGUF":
+        out_dtype = spec.dtype if spec.dtype not in ("", "bf16") else "q4_k_m"
+        return dq.ExportGGUF(spec.name, push_to=spec.push_to or None, out_dtype=out_dtype)
     if spec.kind == "Eval":
         tasks = [t.strip() for t in spec.tasks.split(",") if t.strip()]
         return dq.Eval(spec.name, tasks=tasks, limit=spec.limit)
@@ -311,6 +314,9 @@ def spec_to_script(spec: RunSpec) -> str:
             )
         elif s.kind == "Merge":
             lines.append(f"        dq.Merge({s.name!r}, push_to={s.push_to or None!r}, dtype={s.dtype!r}),")
+        elif s.kind == "ExportGGUF":
+            out_dtype = s.dtype if s.dtype not in ("", "bf16") else "q4_k_m"
+            lines.append(f"        dq.ExportGGUF({s.name!r}, push_to={s.push_to or None!r}, out_dtype={out_dtype!r}),")
         elif s.kind == "Eval":
             tasks = [t.strip() for t in s.tasks.split(",") if t.strip()]
             lines.append(f"        dq.Eval({s.name!r}, tasks={tasks!r}, limit={s.limit!r}),")
@@ -394,7 +400,7 @@ def parse_command(text: str) -> dict:
                 return {"type": "error", "message": f"unknown option {key!r}"}
         if kind == "Eval":
             spec.tasks = spec.data
-        if kind == "Merge":
+        if kind in ("Merge", "ExportGGUF"):
             spec.push_to = spec.data if spec.data != "org/dataset" else ""
         return {"type": "add", "stage": spec}
     return {"type": "error", "message": f"unknown command /{cmd} — try /help"}
@@ -728,7 +734,7 @@ if _TEXTUAL:
             data = q("#ed-data")
             if self.stage.kind == "Eval":
                 self.stage.tasks = data
-            elif self.stage.kind == "Merge":
+            elif self.stage.kind in ("Merge", "ExportGGUF"):
                 self.stage.push_to = data
             else:
                 self.stage.data = data
@@ -888,7 +894,7 @@ if _TEXTUAL:
             while any(s.name == name for s in self.spec.stages):
                 name = f"{base_name}-{n}"
                 n += 1
-            stage = StageSpec(kind=kind, name=name, data="org/dataset" if kind not in ("Merge", "Eval") else "")
+            stage = StageSpec(kind=kind, name=name, data="org/dataset" if kind not in ("Merge", "Eval", "ExportGGUF") else "")
             if kind == "Eval":
                 stage.tasks = "gsm8k"
             self.spec.stages.append(stage)

@@ -145,6 +145,13 @@ def build_server():
         return list_runs(repo, local_store)
 
     @server.tool()
+    def dqntrain_validate_data(spec_json: str) -> list[dict]:
+        """Validate each stage dataset in a RunSpec: rows, columns, sample row."""
+        from .validate import validate_spec
+
+        return validate_spec(spec_from_dict(json.loads(spec_json)))
+
+    @server.tool()
     def dqntrain_report(run: str, repo: str = "", local_store: str = "") -> dict:
         """Markdown + SVG progress report for one run, read from its store."""
         from .report import build_report

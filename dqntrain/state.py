@@ -133,6 +133,11 @@ def stage_config(stage, base, load_values, prev_hash):
     if stage.kind == "Merge":
         config["push_to"] = stage.push_to
         config["dtype"] = stage.dtype
+    elif stage.kind == "ExportGGUF":
+        config["push_to"] = stage.push_to
+        config["out_dtype"] = stage.out_dtype
+        config["converter"] = stage.converter
+        config["extra_args"] = list(stage.extra_args)
     elif stage.kind == "Eval":
         config["tasks"] = list(stage.tasks)
         config["limit"] = stage.limit

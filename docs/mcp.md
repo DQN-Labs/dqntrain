@@ -29,6 +29,8 @@ Example client configuration (Claude Code / generic MCP client):
 | `dqntrain_status` | `run`, optional `repo`, optional `local_store` | Stage statuses, checkpoint counts, lock holder/heartbeat from the store manifest |
 | `dqntrain_plan` | `spec_json` | The built pipeline's stages (runs nothing, loads no model) |
 | `dqntrain_run` | `spec_json` | Executes the pipeline (blocking) and returns final statuses |
+| `dqntrain_validate_data` | `spec_json` | Per-stage dataset check: rows, columns, sample row |
+| `dqntrain_report` | `run`, optional `repo`/`local_store` | Markdown + SVG progress report from the manifest |
 | `dqntrain_list_runs` | optional `repo`, `local_store` | Runs visible in a store, with stage tallies |
 
 A *spec* is the `RunSpec.to_dict()` JSON shape: `name`, `base`, `repo`

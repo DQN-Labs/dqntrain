@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
+import sys
 
 from . import backend
 from .config import LoRA, Train, as_data
@@ -119,6 +122,27 @@ class Merge:
         self.dtype = dtype
 
 
+class ExportGGUF:
+    """Convert the current model to GGUF (llama.cpp) and save it as the stage output.
+
+    The previous stage's adapter is merged first (via the backend), then
+    llama.cpp's ``convert_hf_to_gguf.py`` runs on the merged folder. The
+    converter is found via, in order: the ``converter`` argument,
+    ``$LLAMA_CPP_DIR/convert_hf_to_gguf.py``, or ``convert_hf_to_gguf.py``
+    on ``PATH``. ``push_to`` uploads just the ``.gguf`` files to a Hub repo
+    (created private). ``extra_args`` are forwarded to the converter.
+    """
+
+    kind = "ExportGGUF"
+
+    def __init__(self, name, push_to=None, out_dtype="q4_k_m", converter=None, extra_args=()):
+        self.name = name
+        self.push_to = push_to
+        self.out_dtype = out_dtype
+        self.converter = converter
+        self.extra_args = tuple(extra_args)
+
+
 class Eval:
     kind = "Eval"
 
@@ -138,9 +162,63 @@ class Custom:
         self.save_every = save_every
 
 
+def _find_converter(stage):
+    candidates = []
+    if stage.converter:
+        candidates.append(stage.converter)
+    llama_dir = os.environ.get("LLAMA_CPP_DIR")
+    if llama_dir:
+        candidates.append(os.path.join(llama_dir, "convert_hf_to_gguf.py"))
+    found = shutil.which("convert_hf_to_gguf.py")
+    if found:
+        candidates.append(found)
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    raise RuntimeError(
+        "GGUF converter not found: pass converter=<path to convert_hf_to_gguf.py>, "
+        "set LLAMA_CPP_DIR to a llama.cpp checkout, or put convert_hf_to_gguf.py on PATH"
+    )
+
+
+def _run_export(stage, ctx):
+    model, tokenizer = _prepare_model(stage, ctx)
+    merged_dir = os.path.join(ctx.run_dir, "merged")
+    backend.merge_and_save(model, merged_dir, "bf16")
+    _save_tokenizer(tokenizer, merged_dir)
+    script = _find_converter(stage)
+    final_dir = os.path.join(ctx.run_dir, "final")
+    os.makedirs(final_dir, exist_ok=True)
+    outfile = os.path.join(final_dir, f"{ctx.pipe.name}-{stage.out_dtype}.gguf")
+    cmd = [sys.executable, script, merged_dir, "--outfile", outfile, "--outtype", stage.out_dtype,
+           *stage.extra_args]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout or "")[-500:]
+        raise RuntimeError(f"GGUF conversion failed (exit {proc.returncode}): {tail}")
+    if not os.path.isfile(outfile):
+        raise RuntimeError(f"GGUF converter exited 0 but did not write {outfile}")
+    if stage.push_to:
+        from huggingface_hub import HfApi
+
+        api = HfApi(token=os.environ.get("HF_TOKEN"))
+        api.create_repo(stage.push_to, private=True, exist_ok=True)
+        for fname in sorted(os.listdir(final_dir)):
+            if fname.endswith(".gguf"):
+                api.upload_file(
+                    path_or_fileobj=os.path.join(final_dir, fname),
+                    path_in_repo=fname,
+                    repo_id=stage.push_to,
+                )
+    ctx.finish(final_dir)
+    return model, tokenizer
+
+
 def run_stage(stage, ctx):
     if stage.kind == "Merge":
         return _run_merge(stage, ctx)
+    if stage.kind == "ExportGGUF":
+        return _run_export(stage, ctx)
     if stage.kind == "Eval":
         return _run_eval(stage, ctx)
     if stage.kind == "Custom":
