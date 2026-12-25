@@ -50,9 +50,33 @@ pipe.run()
 transformers + PEFT + TRL (no Unsloth); the core pipeline logic is
 dependency-light and the test suite runs anywhere.
 
+## Optional extras
+
+| Extra | Install | What it adds |
+|---|---|---|
+| TUI console | `pip install "dqntrain[tui]"` | `dqntrain-tui` terminal console (prompt commands, flowchart, overlays) |
+| MCP server | `pip install "dqntrain[mcp]"` | `dqntrain-mcp` stdio server for coding agents |
+| Eval | `pip install "dqntrain[eval]"` | lm-eval harness for `Eval` stages |
+| Tests | `pip install "dqntrain[test]"` | pytest for the test suite |
+
+## Choose your surface
+
+The same pipeline spec drives every interface:
+
+- **Library** — build `Sequential` pipelines in Python (this site's
+  [Quickstart](quickstart.md) and [Stages](stages.md)).
+- **TUI** — interactive terminal console: slash commands, a flowchart
+  canvas you can click/drag/keyboard-edit, dry runs ([TUI console](tui.md)).
+- **CLI** — `dqntrain run/plan/status/runs/report/doctor` over spec JSON,
+  built for scripts and headless machines ([CLI & reports](cli.md)).
+- **MCP server** — `dqntrain_status/plan/run/list_runs/report` tools for
+  coding agents ([MCP server](mcp.md)).
+
 ## Next steps
 
 - [Quickstart](quickstart.md) — a full notebook pipeline end to end
-- [Stages](stages.md) — SFT, DPO, GRPO, Merge, Eval, Custom
+- [Stages](stages.md) — SFT, DPO, GRPO, Reward, Merge, Eval, Custom
+- [Workflows](workflows.md) — complete recipes: RLHF loop, distillation, publishing
 - [Resume and state](resume.md) — how the manifest, locks, and hashes work
+- [Troubleshooting](troubleshooting.md) — symptom → fix for the common failures
 - [API reference](api.md) — every public name at a glance

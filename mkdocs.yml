@@ -34,3 +34,5 @@ nav:
   - TUI console: tui.md
   - MCP server: mcp.md
   - CLI & reports: cli.md
+  - Workflows: workflows.md
+  - Troubleshooting: troubleshooting.md

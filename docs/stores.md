@@ -67,3 +67,21 @@ A real-TRL integration test runs a tiny model on CPU and is opt-in:
 ```bash
 DQNTRAIN_TEST_NETWORK=1 pytest tests/test_integration_trl.py
 ```
+
+## Which store should you use?
+
+- **HF repo** — the default and the recommended choice for real runs:
+  survives wiped machines, resumable from any notebook, one private repo
+  can hold many runs side by side (one folder per run name).
+- **Local folder** — tests, offline work, and quick iteration (`LocalStore`
+  needs no network and no token). The TUI/CLI default to
+  `./dqntrain-runs` (override with `DQNTRAIN_STORE` or `--store-root`).
+
+Token resolution for `HFStore`: explicit `token=` argument, else
+`HF_TOKEN`, else the `huggingface_hub` login cache. The token is never
+written to the store, manifest, or logs.
+
+!!! warning "One store, many runs — mind the locks"
+    Run folders are independent, but two processes writing the same run
+    name concurrently are prevented by the manifest lock (see
+    [Resume and state](resume.md)). Pick unique run names per experiment.

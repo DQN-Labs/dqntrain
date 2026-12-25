@@ -118,3 +118,32 @@ dq.Sequential(
     cache_dir=None,     # local cache root; defaults to /tmp/dqntrain-cache
 )
 ```
+
+## `Train` options worth knowing
+
+Everything in `Train` is forwarded to the stage trainer's config class
+(`SFTConfig` / `DPOConfig` / `GRPOConfig` / `RewardConfig`), so the full
+TRL surface is available. The options that come up most:
+
+| Option | Stages | Notes |
+|---|---|---|
+| `epochs`, `lr`, `batch`, `grad_accum` | all | Short aliases (see table above) |
+| `max_steps` | all | Caps steps regardless of epochs; handy for smoke runs |
+| `warmup_ratio`, `lr_scheduler_type`, `optim`, `weight_decay` | all | Plain `TrainingArguments` passthrough |
+| `logging_steps` | all | Controls trainer log cadence (and thus checkpoint-metric logs) |
+| `packing`, `completion_only_loss`, `assistant_only_loss`, `max_length` | SFT | `SFTConfig` fields |
+| `beta`, `loss_type`, `max_prompt_length` | DPO | `DPOConfig` fields |
+| `generations`, `max_completion_length`, `temperature`, `top_p`, `beta` | GRPO | Sampling + KL; see [Stages](stages.md) |
+| `save_strategy` / `save_steps` | all | Set by the stage's `save_every`; passing your own also works (stage value wins when set) |
+
+Unknown keys are forwarded untouched and will surface as the underlying
+config's own error — dqntrain never silently drops an option.
+
+## Environment variables
+
+| Variable | Used by |
+|---|---|
+| `HF_TOKEN` | `HFStore` uploads/downloads, `Merge(push_to=...)` |
+| `DQNTRAIN_CACHE` | Default local cache root for `Sequential` (`/tmp/dqntrain-cache`) |
+| `DQNTRAIN_STORE` | Default local store root for the TUI/CLI when no repo is set (`./dqntrain-runs`) |
+| `DQNTRAIN_TUI_NO_MOUSE` / `DQNTRAIN_TUI_NO_ANIM` | TUI: disable mouse reporting / freeze the ambient background |

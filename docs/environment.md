@@ -26,7 +26,7 @@ transformers: 5.17.0
 datasets: 4.8.5
 huggingface_hub: 1.33.0
 peft: 0.21.2
-dqntrain: 1.0.0
+dqntrain: 0.3.1
 ```
 
 ## `meta.json` in every checkpoint
@@ -50,7 +50,7 @@ together with the stage name, step, config hash, and base model name:
   "datasets": "4.8.5",
   "huggingface_hub": "1.33.0",
   "peft": "0.21.2",
-  "dqntrain": "1.0.0"
+  "dqntrain": "0.3.1"
 }
 ```
 
@@ -62,3 +62,29 @@ can see which environment produced it.
 The config hash deliberately excludes environment versions: the same pipeline
 on a machine with a different torch still hashes identically. `meta.json` is
 the place to look when training results differ between machines.
+
+## Optional extras and what they unlock
+
+| Extra | Command | Effect when missing |
+|---|---|---|
+| `eval` | `pip install "dqntrain[eval]"` | `Eval` stages raise a clear `RuntimeError` naming the fix |
+| `tui` | `pip install "dqntrain[tui]"` | `dqntrain-tui` prints the install hint; headless `--dry-run`/`--run` modes work without it |
+| `mcp` | `pip install "dqntrain[mcp]"` | `dqntrain-mcp` prints the install hint |
+| `test` | `pip install "dqntrain[test]"` | Test suite only |
+
+## GPU notes
+
+- **CUDA** is the primary target; `env_report()` prints the detected CUDA
+  version when present. Multi-GPU training is whatever `TrainingArguments`
+  supports (`ddp`, `device_map`, …) — dqntrain forwards it unchanged.
+- **ROCm** works through the same PyTorch stack; `env_report()` prints the
+  HIP version. Some trainers prefer fp32 master weights tricks on ROCm —
+  all configurable through `Train(...)` passthrough.
+- **4-bit loading** (`Load(four_bit=True)`) needs `bitsandbytes`, which is
+  CUDA-oriented; on ROCm the backend falls back gracefully only if the
+  library supports your device — check `env_report()` first.
+- **CPU/MPS**: the pipeline logic (config hashing, resume, stores) runs
+  anywhere, but training stages target GPU machines. Use `--dry-run`
+  (CLI/TUI) to validate pipeline shape on a laptop.
+- `dqntrain doctor` additionally reports HF token presence, `nvidia-smi` /
+  `rocm-smi` availability, and free disk space.
