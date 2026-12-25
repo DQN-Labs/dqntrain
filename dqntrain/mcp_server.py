@@ -164,6 +164,12 @@ def build_server():
 
 def main(argv=None):
     """Console entry point: ``dqntrain-mcp`` (stdio transport)."""
+    import sys
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    if any(a in ("-h", "--help") for a in args):
+        print("dqntrain-mcp — dqntrain MCP server (stdio)\n\nTools: dqntrain_status, dqntrain_plan,\ndqntrain_run, dqntrain_list_runs, dqntrain_validate_data, dqntrain_report\n\nEnvironment: HF_TOKEN (Hub stores), DQNTRAIN_STORE (default local store root).")
+        return
     if not _MCP:
         raise SystemExit("mcp package is not installed. Install the MCP extra: pip install 'dqntrain[mcp]'")
     build_server().run()

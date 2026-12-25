@@ -13,13 +13,23 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import sys
 from pathlib import Path
 
 
 def _load_spec(path: str):
     from .tui import spec_from_dict
 
-    return spec_from_dict(json.loads(Path(path).read_text()))
+    try:
+        data = json.loads(Path(path).read_text())
+    except FileNotFoundError:
+        raise SystemExit(f"error: spec file not found: {path}")
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"error: invalid JSON in {path}: {e.msg} (line {e.lineno})")
+    try:
+        return spec_from_dict(data)
+    except (TypeError, ValueError, KeyError) as e:
+        raise SystemExit(f"error: invalid spec in {path}: {e}")
 
 
 def _store(repo: str, store_root: str):
@@ -96,7 +106,11 @@ def _cmd_report(args) -> int:
     from .report import build_report
 
     store = _store(args.repo, args.store_root)
-    markdown, svg = build_report(store, args.run)
+    try:
+        markdown, svg = build_report(store, args.run)
+    except ValueError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
     out = Path(args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     md_path = out / f"{args.run}-report.md"

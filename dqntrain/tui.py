@@ -31,7 +31,7 @@ try:  # Optional dependency; the pure builders below must work without it.
         from textual.widgets import VerticalScroll
 
     from textual.screen import Screen
-    from textual.widgets import Button, Checkbox, DataTable, Footer, Input, Label, RichLog, Select, Static
+    from textual.widgets import Button, Checkbox, DataTable, Footer, Input, Label, Select, Static
     from textual.widget import Widget
 
     _TEXTUAL = True
@@ -575,8 +575,6 @@ if _TEXTUAL:
             return styled
 
         def render_line(self, y: int):
-            from rich.text import Text
-
             width = self.size.width or 80
             canvas = [" "] * width
             styles: list[tuple[int, int, str]] = []
@@ -1288,7 +1286,6 @@ if _TEXTUAL:
         @work(thread=True, exclusive=True)
         def _run_worker(self, spec: RunSpec) -> None:
             import contextlib
-            import sys
 
             app = self
 
